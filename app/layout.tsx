@@ -26,28 +26,11 @@ export const metadata: Metadata = {
 }
 
 export const viewport: Viewport = {
-  themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#F7F5FA" },
-    { media: "(prefers-color-scheme: dark)", color: "#100F14" },
-  ],
+  themeColor: "#101010",
   userScalable: true,
   width: "device-width",
   initialScale: 1,
 }
-
-// No-flash theme initializer — runs before React hydrates.
-const themeInitScript = `
-(function(){
-  try {
-    var t = localStorage.getItem('buildcalc-theme');
-    if (!t) t = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-    if (t === 'dark') document.documentElement.classList.add('dark');
-    else document.documentElement.classList.remove('dark');
-  } catch (_) {
-    document.documentElement.classList.remove('dark');
-  }
-})();
-`
 
 export default function RootLayout({
   children,
@@ -55,11 +38,8 @@ export default function RootLayout({
   children: React.ReactNode
 }>) {
   return (
-    <html lang="en" className={`${inter.variable} ${interMono.variable} ${playfair.variable}`} suppressHydrationWarning>
-      <head>
-        <script dangerouslySetInnerHTML={{ __html: themeInitScript }} />
-      </head>
-      <body suppressHydrationWarning className="font-sans antialiased bg-background text-foreground">
+    <html lang="en" className={`${inter.variable} ${interMono.variable} ${playfair.variable}`}>
+      <body className="font-sans antialiased bg-background text-foreground">
         {children}
         {process.env.NODE_ENV === "production" && <Analytics />}
       </body>

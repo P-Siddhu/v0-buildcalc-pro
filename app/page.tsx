@@ -27,13 +27,7 @@ import {
   Compass,
   Sparkles,
   CheckCircle2,
-  Github,
-  Linkedin,
-  Mail,
   CircleHelp,
-  Sun,
-  Moon,
-  Settings2,
   Home,
   Plus,
   Trash2,
@@ -51,28 +45,15 @@ import {
   Map,
   ClipboardList,
   FileSpreadsheet,
-  Settings,
   Save,
   Maximize2,
   WandSparkles,
-  Eye,
   Search,
   Archive,
   RotateCw,
   MoreHorizontal,
   FolderOpen,
 } from "lucide-react"
-import {
-  Cell,
-  ResponsiveContainer,
-  Tooltip as RTooltip,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-} from "recharts"
-
 import dynamic from "next/dynamic"
 import { cn } from "@/lib/utils"
 import { FoundationPlan, type FoundationSnapshot } from "@/components/foundation-plan"
@@ -98,22 +79,11 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import {
-  DropdownMenu,
-  DropdownMenuTrigger,
-  DropdownMenuContent,
-  DropdownMenuLabel,
-  DropdownMenuSeparator,
-  DropdownMenuItem,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-} from "@/components/ui/dropdown-menu"
 
 /* ============================================================================
  *  TYPES & STATE
  * ==========================================================================*/
 
-type Unit = "sqft" | "m2"
 type Orientation = "portrait" | "landscape"
 type Quality = "standard" | "premium" | "luxury"
 type Severity = "error" | "warning" | "info" | "ok"
@@ -157,18 +127,14 @@ type ProjectRecord = {
 }
 
 type State = {
-  unit: Unit
   orientation: Orientation
   inputs: Inputs
 }
 
 type Action =
-  | { type: "SET_UNIT"; unit: Unit }
   | { type: "SET_ORIENTATION"; orientation: Orientation }
   | { type: "SET_INPUT"; key: keyof Inputs; value: Inputs[keyof Inputs] }
-  | { type: "RESET" }
   | { type: "LOAD_PROJECT"; inputs: Inputs }
-  | { type: "PRESET"; preset: "budget" | "standard" | "premium" }
 
 const DEFAULT_INPUTS: Inputs = {
   plotLength: 40,
@@ -195,31 +161,18 @@ const PROJECTS_STORAGE_KEY = "buildcalc-projects-v3"
 const ACTIVE_PROJECT_STORAGE_KEY = "buildcalc-active-project-v3"
 
 const initialState: State = {
-  unit: "sqft",
   orientation: "portrait",
   inputs: DEFAULT_INPUTS,
 }
 
 function reducer(state: State, action: Action): State {
   switch (action.type) {
-    case "SET_UNIT":
-      return { ...state, unit: action.unit }
     case "SET_ORIENTATION":
       return { ...state, orientation: action.orientation }
     case "SET_INPUT":
       return { ...state, inputs: { ...state.inputs, [action.key]: action.value } }
-    case "RESET":
-      return { ...state, inputs: DEFAULT_INPUTS }
     case "LOAD_PROJECT":
       return { ...state, inputs: { ...DEFAULT_INPUTS, ...action.inputs } }
-    case "PRESET": {
-      const map: Record<typeof action.preset, Partial<Inputs>> = {
-        budget: { quality: "standard", concreteGrade: "M20", steelGrade: "Fe415", slabThickness: 110 },
-        standard: { quality: "standard", concreteGrade: "M25", steelGrade: "Fe500", slabThickness: 125 },
-        premium: { quality: "premium", concreteGrade: "M30", steelGrade: "Fe500", slabThickness: 150 },
-      }
-      return { ...state, inputs: { ...state.inputs, ...map[action.preset] } }
-    }
     default:
       return state
   }
@@ -662,40 +615,6 @@ const fmtNum = (n: number) => new Intl.NumberFormat("en-IN").format(Math.round(n
 const sqftToM2 = (n: number) => n * 0.092903
 const ftToM = (n: number) => n * 0.3048
 
-  const CHART_COLORS = ["#D92330", "#FF303B", "#FFD447", "#626262", "#B8B8B8", "#168653", "#D97706", "#151515"]
-
-/* ============================================================================
- *  THEME HOOK — light / dark with localStorage persistence
- * ==========================================================================*/
-
-type Theme = "light" | "dark"
-
-function useTheme(): [Theme, (t: Theme) => void, () => void] {
-  const [theme, setThemeState] = React.useState<Theme>("dark")
-
-  // Read the active theme from <html> on mount (set by no-flash inline script)
-  React.useEffect(() => {
-    const isDark = document.documentElement.classList.contains("dark")
-    setThemeState(isDark ? "dark" : "light")
-  }, [])
-
-  const apply = React.useCallback((t: Theme) => {
-    if (t === "dark") document.documentElement.classList.add("dark")
-    else document.documentElement.classList.remove("dark")
-    try {
-      localStorage.setItem("buildcalc-theme", t)
-    } catch {
-      /* ignore */
-    }
-    setThemeState(t)
-  }, [])
-
-  const toggle = React.useCallback(() => {
-    apply(theme === "dark" ? "light" : "dark")
-  }, [apply, theme])
-
-  return [theme, apply, toggle]
-}
 
 /* ============================================================================
  *  COMPONENT
@@ -703,8 +622,7 @@ function useTheme(): [Theme, (t: Theme) => void, () => void] {
 
 export default function Page() {
   const [state, dispatch] = React.useReducer(reducer, initialState)
-  const { unit, orientation, inputs } = state
-  const [theme, , toggleTheme] = useTheme()
+  const { orientation, inputs } = state
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(false)
   const [activeModule, setActiveModule] = React.useState("Dashboard")
   const [plannerSnapshot, setPlannerSnapshot] = React.useState<PlannerSnapshot | null>(null)
@@ -1117,10 +1035,6 @@ export default function Page() {
           onNavigate={setActiveModule}
         />
         <Navbar
-          unit={unit}
-  theme={theme}
-  onUnit={(u) => dispatch({ type: "SET_UNIT", unit: u })}
-          onToggleTheme={toggleTheme}
           onExport={handleExportPDF}
           isCompliant={isCompliant}
         />
@@ -1166,15 +1080,6 @@ export default function Page() {
             isCompliant={isCompliant}
             errorCount={errorCount}
             warnCount={warnCount}
-            selectedPreset={
-              inputs.concreteGrade === "M20" && inputs.slabThickness === 110
-                ? "budget"
-                : inputs.concreteGrade === "M30" && inputs.slabThickness === 150
-                  ? "premium"
-                  : "standard"
-            }
-            onPreset={(p) => dispatch({ type: "PRESET", preset: p })}
-            onReset={() => dispatch({ type: "RESET" })}
           />
 
   {activeModule === "Foundation Plan" && <FoundationPlan rooms={plannerSnapshot?.roomsByFloor.ground ?? []} plotLength={plannerSnapshot?.plotLength ?? inputs.plotLength} plotWidth={plannerSnapshot?.plotWidth ?? inputs.plotWidth} setbacks={plannerSnapshot?.setbacks ?? { front: 5, rear: 3, left: 3, right: 3 }} initialSnapshot={foundationSnapshot} onSnapshotChange={setFoundationSnapshot} />}
@@ -1192,7 +1097,7 @@ export default function Page() {
           <div className="mt-8 grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(300px,2fr)]">
             {/* INPUT COLUMN */}
             <div className="min-w-0">
-              <InputPanel inputs={inputs} unit={unit} set={set} findings={findings} />
+              <InputPanel inputs={inputs} set={set} findings={findings} />
             </div>
             {/* RESULTS COLUMN */}
             <div className="min-w-0">
@@ -1200,7 +1105,7 @@ export default function Page() {
             </div>
           </div>
 
-          <DetailedBreakdown estimate={estimate} unit={unit} />
+          <DetailedBreakdown estimate={estimate} />
 
           <ComplianceLog findings={findings} />
 
@@ -1311,7 +1216,6 @@ function HousePlanner({
   const [history, setHistory] = React.useState<PlannerRoom[][]>([])
   const [future, setFuture] = React.useState<PlannerRoom[][]>([])
   const [drag, setDrag] = React.useState<{ id: string; x: number; y: number; px: number; py: number } | null>(null)
-  const [vastuMode, setVastuMode] = React.useState(false)
   const [isArranging, setIsArranging] = React.useState(false)
   const [viewMode, setViewMode] = React.useState<"2D" | "3D">("2D")
   const [selectedWall, setSelectedWall] = React.useState<{ roomId: string; wall: PlannerOpening["wall"] } | null>(null)
@@ -1544,17 +1448,6 @@ function HousePlanner({
     window.setTimeout(() => setIsArranging(false), 650)
   }
 
-  const optimizeLayout = () => {
-    setIsArranging(true)
-    const optimized = rooms.map((room, index) => ({
-      ...room,
-      x: index % 2 === 0 ? 5 : 52,
-      y: 5 + Math.floor(index / 2) * 22,
-    }))
-    updateRooms(optimized)
-    window.setTimeout(() => setIsArranging(false), 650)
-  }
-
   const floorButtons: { id: PlannerFloor; label: string }[] = [
     { id: "ground", label: "GROUND FLOOR" }, { id: "first", label: "FIRST FLOOR" }, { id: "second", label: "SECOND FLOOR" },
   ]
@@ -1572,9 +1465,7 @@ function HousePlanner({
           <Button size="sm" variant="outline" onClick={validatePlan}>Validate plan</Button>
           <Button size="sm" variant="outline" onClick={fixRoomConnections} disabled={isArranging}>Fix connections</Button>
           <Button size="sm" variant="outline" onClick={autoArrange} disabled={isArranging}>Auto arrange</Button>
-          <Button size="sm" variant="outline" onClick={optimizeLayout} disabled={isArranging}><Sparkles data-icon="inline-start" /> Optimize</Button>
           <div className="flex rounded-lg border border-border p-0.5"><Button size="sm" variant={viewMode === "2D" ? "default" : "ghost"} onClick={() => setViewMode("2D")}>2D</Button><Button size="sm" variant={viewMode === "3D" ? "default" : "ghost"} onClick={() => setViewMode("3D")}>3D</Button></div>
-          <Button size="sm" variant={vastuMode ? "default" : "outline"} onClick={() => setVastuMode((value) => !value)}><Eye data-icon="inline-start" /> Vastu {vastuMode ? "on" : "off"}</Button>
         </div>
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><Move className="size-3.5" /> Drag rooms on canvas · scroll to zoom <span className="rounded-full bg-muted px-2 py-1">CAD preview · not construction-ready</span>{isArranging && <span className="text-primary">Updating layout…</span>}</div>
@@ -1605,32 +1496,32 @@ function HousePlanner({
 
       {planMessage && <div role="status" className="mt-4 rounded-xl border border-[#D4FF3F]/40 bg-[#D4FF3F]/10 px-3 py-2 text-sm">{planMessage}</div>}
       <div className="mt-4 grid min-w-0 gap-4 lg:grid-cols-1 xl:grid-cols-[minmax(0,2.15fr)_minmax(280px,1fr)] 2xl:grid-cols-[minmax(0,2.2fr)_minmax(320px,1fr)] xl:items-start">
-        <div className="min-w-0 overflow-hidden rounded-2xl border border-border/70 bg-slate-100/80 p-2 dark:bg-slate-950/70">
+        <div className="min-w-0 overflow-hidden rounded-2xl border border-border/70 bg-slate-950/70 p-2">
           {viewMode === "3D" ? <House3DView rooms={rooms} plotLength={plannerPlotLength} plotWidth={plannerPlotWidth} unit={plotUnit} /> : <svg viewBox="0 0 100 70" className="h-[clamp(320px,38vw,520px)] w-full touch-none" role="img" aria-label={`${floor} floor interactive plan`} style={{ transform: `scale(${zoom})`, transformOrigin: "center" }} onPointerMove={onRoomPointerMove} onPointerUp={finishDrag}>
             <defs><pattern id="grid" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M 5 0 L 0 0 0 5" fill="none" stroke="currentColor" strokeWidth="0.12" opacity="0.3" /></pattern></defs>
-            {showGrid && <rect x="0" y="0" width="100" height="70" fill="url(#grid)" className="text-slate-400 dark:text-slate-600" />}
+            {showGrid && <rect x="0" y="0" width="100" height="70" fill="url(#grid)" className="text-slate-600" />}
             <rect x="2" y="2" width="96" height="66" fill="none" stroke="#E34234" strokeWidth="0.5" strokeDasharray="2 1" />
             <rect x={2 + setbacks.left / Math.max(plannerPlotLength, 1) * 96} y={2 + setbacks.front / Math.max(plannerPlotWidth, 1) * 66} width={96 - (setbacks.left + setbacks.right) / Math.max(plannerPlotLength, 1) * 96} height={66 - (setbacks.front + setbacks.rear) / Math.max(plannerPlotWidth, 1) * 66} fill="none" stroke="#CBB3E8" strokeWidth="0.3" strokeDasharray="1 1" />
             {showDimensions && <>
-              <line x1="2" y1="0.8" x2="98" y2="0.8" stroke="#17151C" strokeWidth="0.25" /><text x="50" y="0.5" textAnchor="middle" fontSize="2" className="fill-slate-700 dark:fill-slate-200">{formatDimension(plannerPlotLength)} overall plot</text>
-              <line x1="0.8" y1="2" x2="0.8" y2="68" stroke="#17151C" strokeWidth="0.25" /><text x="0.4" y="35" textAnchor="middle" fontSize="2" transform="rotate(-90 0.4 35)" className="fill-slate-700 dark:fill-slate-200">{formatDimension(plannerPlotWidth)} overall depth</text>
+              <line x1="2" y1="0.8" x2="98" y2="0.8" stroke="#17151C" strokeWidth="0.25" /><text x="50" y="0.5" textAnchor="middle" fontSize="2" className="fill-slate-200">{formatDimension(plannerPlotLength)} overall plot</text>
+              <line x1="0.8" y1="2" x2="0.8" y2="68" stroke="#17151C" strokeWidth="0.25" /><text x="0.4" y="35" textAnchor="middle" fontSize="2" transform="rotate(-90 0.4 35)" className="fill-slate-200">{formatDimension(plannerPlotWidth)} overall depth</text>
             </>}
-            <text x="5" y="7" fontSize="2.8" className="fill-slate-600 dark:fill-slate-300">N ↑</text>
+            <text x="5" y="7" fontSize="2.8" className="fill-slate-300">N ↑</text>
             <text x="50" y="67" textAnchor="middle" fontSize="2" className="fill-slate-500">Setback envelope · {plotOrientation} facing · scale {drawingScale}</text>
-            {rooms.map((room) => { const w = Math.max(8, room.length / Math.max(plannerPlotLength, 1) * 96); const h = Math.max(7, room.width / Math.max(plannerPlotWidth, 1) * 66); const active = selected?.id === room.id; return <g key={room.id} transform={`translate(${room.x} ${room.y})`} onPointerDown={(event) => onRoomPointerDown(event, room)} className="cursor-move"><rect width={w} height={h} rx="0.8" fill={active ? "#E34234" : "#211E27"} fillOpacity="0.88" stroke={active ? "#D4FF3F" : "#B8B8B8"} strokeWidth={active ? "0.6" : "0.35"} /><line x1="0" y1="0" x2={w} y2="0" stroke={selectedWall?.roomId === room.id && selectedWall.wall === "top" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "top" }) }} /><line x1={w} y1="0" x2={w} y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "right" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "right" }) }} /><line x1="0" y1={h} x2={w} y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "bottom" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "bottom" }) }} /><line x1="0" y1="0" x2="0" y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "left" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "left" }) }} />{showRoomLabels && <><text x={w / 2} y={h / 2 - 1} textAnchor="middle" fontSize="2.5" fill="white" pointerEvents="none">{room.name.slice(0, 16)}</text><text x={w / 2} y={h / 2 + 3} textAnchor="middle" fontSize="2" fill="#D4FF3F" pointerEvents="none">{formatDimension(room.length)} × {formatDimension(room.width)}</text><text x={w / 2} y={h / 2 + 6} textAnchor="middle" fontSize="1.7" fill="#CBB3E8" pointerEvents="none">{Math.round(roomArea(room))} sqft</text></>}{showDimensions && <><line x1="0" y1={h + 1.2} x2={w} y2={h + 1.2} stroke="#64748b" strokeWidth="0.2" /><text x={w / 2} y={h + 3} textAnchor="middle" fontSize="1.7" className="fill-slate-600 dark:fill-slate-300">{formatDimension(room.length)}</text></>}{showOpenings && room.door > 0 && <path d={`M ${w / 2 - 2} 0 Q ${w / 2} 3 ${w / 2 + 2} 0`} fill="none" stroke="#D4FF3F" strokeWidth="0.45" />}{showOpenings && (room.openings ?? []).map((opening) => { const position = opening.offset / Math.max(opening.wall === "top" || opening.wall === "bottom" ? room.length : room.width, 1); const openingSize = opening.width / Math.max(opening.wall === "top" || opening.wall === "bottom" ? room.length : room.width, 1); return <g key={opening.id} stroke="#CBB3E8" strokeWidth="0.7"><line x1={opening.wall === "top" || opening.wall === "bottom" ? (position - openingSize / 2) * w : opening.wall === "left" ? 0 : w} y1={opening.wall === "top" ? 0 : opening.wall === "bottom" ? h : (position - openingSize / 2) * h} x2={opening.wall === "top" || opening.wall === "bottom" ? (position + openingSize / 2) * w : opening.wall === "left" ? 0 : w} y2={opening.wall === "top" ? 0 : opening.wall === "bottom" ? h : (position + openingSize / 2) * h} /></g> })}{showOpenings && room.windows > 0 && <path d={`M 2 ${h} L ${Math.min(w - 2, 2 + room.windows * 2)} ${h}`} stroke="#F87171" strokeWidth="1" />}</g> })}
+            {rooms.map((room) => { const w = Math.max(8, room.length / Math.max(plannerPlotLength, 1) * 96); const h = Math.max(7, room.width / Math.max(plannerPlotWidth, 1) * 66); const active = selected?.id === room.id; return <g key={room.id} transform={`translate(${room.x} ${room.y})`} onPointerDown={(event) => onRoomPointerDown(event, room)} className="cursor-move"><rect width={w} height={h} rx="0.8" fill={active ? "#E34234" : "#211E27"} fillOpacity="0.88" stroke={active ? "#D4FF3F" : "#B8B8B8"} strokeWidth={active ? "0.6" : "0.35"} /><line x1="0" y1="0" x2={w} y2="0" stroke={selectedWall?.roomId === room.id && selectedWall.wall === "top" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "top" }) }} /><line x1={w} y1="0" x2={w} y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "right" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "right" }) }} /><line x1="0" y1={h} x2={w} y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "bottom" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "bottom" }) }} /><line x1="0" y1="0" x2="0" y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "left" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "left" }) }} />{showRoomLabels && <><text x={w / 2} y={h / 2 - 1} textAnchor="middle" fontSize="2.5" fill="white" pointerEvents="none">{room.name.slice(0, 16)}</text><text x={w / 2} y={h / 2 + 3} textAnchor="middle" fontSize="2" fill="#D4FF3F" pointerEvents="none">{formatDimension(room.length)} × {formatDimension(room.width)}</text><text x={w / 2} y={h / 2 + 6} textAnchor="middle" fontSize="1.7" fill="#CBB3E8" pointerEvents="none">{Math.round(roomArea(room))} sqft</text></>}{showDimensions && <><line x1="0" y1={h + 1.2} x2={w} y2={h + 1.2} stroke="#64748b" strokeWidth="0.2" /><text x={w / 2} y={h + 3} textAnchor="middle" fontSize="1.7" className="fill-slate-300">{formatDimension(room.length)}</text></>}{showOpenings && room.door > 0 && <path d={`M ${w / 2 - 2} 0 Q ${w / 2} 3 ${w / 2 + 2} 0`} fill="none" stroke="#D4FF3F" strokeWidth="0.45" />}{showOpenings && (room.openings ?? []).map((opening) => { const position = opening.offset / Math.max(opening.wall === "top" || opening.wall === "bottom" ? room.length : room.width, 1); const openingSize = opening.width / Math.max(opening.wall === "top" || opening.wall === "bottom" ? room.length : room.width, 1); return <g key={opening.id} stroke="#CBB3E8" strokeWidth="0.7"><line x1={opening.wall === "top" || opening.wall === "bottom" ? (position - openingSize / 2) * w : opening.wall === "left" ? 0 : w} y1={opening.wall === "top" ? 0 : opening.wall === "bottom" ? h : (position - openingSize / 2) * h} x2={opening.wall === "top" || opening.wall === "bottom" ? (position + openingSize / 2) * w : opening.wall === "left" ? 0 : w} y2={opening.wall === "top" ? 0 : opening.wall === "bottom" ? h : (position + openingSize / 2) * h} /></g> })}{showOpenings && room.windows > 0 && <path d={`M 2 ${h} L ${Math.min(w - 2, 2 + room.windows * 2)} ${h}`} stroke="#F87171" strokeWidth="1" />}</g> })}
           </svg>}
         </div>
 
         <div className="flex min-w-0 flex-col gap-3">
           <div className="flex items-center justify-between gap-3"><h3 className="font-semibold">Rooms</h3><Button size="sm" onClick={addRoom}><Plus data-icon="inline-start" /> Add room</Button></div>
-          <div className="flex max-h-64 min-w-0 flex-col gap-2 overflow-y-auto pr-1">{rooms.map((room) => <button key={room.id} onClick={() => setSelectedId(room.id)} className={cn("flex items-center justify-between rounded-xl border p-3 text-left transition", selected?.id === room.id ? "border-red-400/60 bg-red-400/10" : "border-border/70 bg-background/40 hover:bg-muted")}><span className="min-w-0"><span className="block truncate text-sm font-medium">{room.name}</span><span className="text-xs text-muted-foreground">{room.length} × {room.width} {room.unit} · {Math.round(roomArea(room))} sqft</span></span><DoorOpen className="size-4 shrink-0 text-red-600 dark:text-red-400" /></button>)}</div>
+          <div className="flex max-h-64 min-w-0 flex-col gap-2 overflow-y-auto pr-1">{rooms.map((room) => <button key={room.id} onClick={() => setSelectedId(room.id)} className={cn("flex items-center justify-between rounded-xl border p-3 text-left transition", selected?.id === room.id ? "border-red-400/60 bg-red-400/10" : "border-border/70 bg-background/40 hover:bg-muted")}><span className="min-w-0"><span className="block truncate text-sm font-medium">{room.name}</span><span className="text-xs text-muted-foreground">{room.length} × {room.width} {room.unit} · {Math.round(roomArea(room))} sqft</span></span><DoorOpen className="size-4 shrink-0 text-red-400" /></button>)}</div>
           {selectedWall && <div className="rounded-2xl border border-[#D4FF3F]/50 bg-[#D4FF3F]/10 p-4"><div className="flex items-center justify-between"><span className="text-xs font-semibold uppercase tracking-wider">Wall editor</span><Button size="sm" variant="ghost" onClick={() => setSelectedWall(null)}>Close</Button></div><p className="mt-1 text-sm text-muted-foreground">{rooms.find((room) => room.id === selectedWall.roomId)?.name} · {selectedWall.wall} wall selected</p><div className="mt-3 grid grid-cols-2 gap-2"><PlannerSelect label="Opening" value={openingType} options={["door", "window", "sliding", "double", "ventilator"]} onChange={(value) => setOpeningType(value as PlannerOpening["type"])} /><PlannerNumber label="Width" value={openingWidth} suffix={plotUnit} onChange={(value) => setOpeningWidth(Math.max(1.5, value))} /></div><Button className="mt-3 w-full" size="sm" onClick={addOpening}>Add opening</Button>{(rooms.find((room) => room.id === selectedWall.roomId)?.openings ?? []).map((opening) => <div key={opening.id} className="mt-2 flex items-center justify-between rounded-lg bg-background/70 px-2 py-1 text-xs"><span>{opening.type} · {opening.width}{plotUnit}</span><Button size="sm" variant="ghost" onClick={() => { const room = rooms.find((item) => item.id === selectedWall.roomId); if (room) removeSelectedOpening(room, opening.id) }}>Remove</Button></div>)}</div>}
-          {selected ? <div className="rounded-2xl border border-border/70 bg-background/40 p-4"><div className="mb-3 flex items-center justify-between"><span className="text-xs uppercase tracking-wider text-muted-foreground">Edit room</span><div className="flex gap-1"><Button size="icon" variant="ghost" onClick={duplicateRoom} aria-label="Duplicate room"><Copy /></Button><Button size="icon" variant="ghost" onClick={deleteRoom} aria-label="Delete room"><Trash2 /></Button></div></div><div className="grid gap-3"><PlannerText label="Room name" value={selected.name} onChange={(value) => updateSelected({ name: value })} /><div className="grid grid-cols-2 gap-2"><PlannerNumber label="Length" value={selected.length} suffix={selected.unit} onChange={(value) => updateSelected({ length: Math.max(1, value) })} /><PlannerNumber label="Width" value={selected.width} suffix={selected.unit} onChange={(value) => updateSelected({ width: Math.max(1, value) })} /></div><PlannerSelect label="Preset" value={selected.preset} options={ROOM_PRESETS} onChange={(value) => updateSelected({ preset: value, name: value === "Custom Room" ? selected.name : value })} /><div className="grid grid-cols-2 gap-2"><PlannerNumber label="Doors" value={selected.door} onChange={(value) => updateSelected({ door: Math.max(0, value) })} /><PlannerNumber label="Windows" value={selected.windows} onChange={(value) => updateSelected({ windows: Math.max(0, value) })} /></div><PlannerText label="Notes" value={selected.notes} onChange={(value) => updateSelected({ notes: value })} /><div className="rounded-lg bg-orange-500/10 p-2 text-xs text-red-800 dark:text-red-200">Room area: <strong>{Math.round(roomArea(selected))} sqft</strong> · preliminary</div></div></div> : <div className="rounded-xl border border-dashed border-border p-5 text-center text-sm text-muted-foreground">Add a room to begin this floor.</div>}
+          {selected ? <div className="rounded-2xl border border-border/70 bg-background/40 p-4"><div className="mb-3 flex items-center justify-between"><span className="text-xs uppercase tracking-wider text-muted-foreground">Edit room</span><div className="flex gap-1"><Button size="icon" variant="ghost" onClick={duplicateRoom} aria-label="Duplicate room"><Copy /></Button><Button size="icon" variant="ghost" onClick={deleteRoom} aria-label="Delete room"><Trash2 /></Button></div></div><div className="grid gap-3"><PlannerText label="Room name" value={selected.name} onChange={(value) => updateSelected({ name: value })} /><div className="grid grid-cols-2 gap-2"><PlannerNumber label="Length" value={selected.length} suffix={selected.unit} onChange={(value) => updateSelected({ length: Math.max(1, value) })} /><PlannerNumber label="Width" value={selected.width} suffix={selected.unit} onChange={(value) => updateSelected({ width: Math.max(1, value) })} /></div><PlannerSelect label="Preset" value={selected.preset} options={ROOM_PRESETS} onChange={(value) => updateSelected({ preset: value, name: value === "Custom Room" ? selected.name : value })} /><div className="grid grid-cols-2 gap-2"><PlannerNumber label="Doors" value={selected.door} onChange={(value) => updateSelected({ door: Math.max(0, value) })} /><PlannerNumber label="Windows" value={selected.windows} onChange={(value) => updateSelected({ windows: Math.max(0, value) })} /></div><PlannerText label="Notes" value={selected.notes} onChange={(value) => updateSelected({ notes: value })} /><div className="rounded-lg bg-orange-500/10 p-2 text-xs text-red-200">Room area: <strong>{Math.round(roomArea(selected))} sqft</strong> · preliminary</div></div></div> : <div className="rounded-xl border border-dashed border-border p-5 text-center text-sm text-muted-foreground">Add a room to begin this floor.</div>}
         </div>
       </div>
 
       <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><PlannerMetric label="Total room area" value={`${Math.round(totalRoomArea).toLocaleString()} sqft`} /><PlannerMetric label="Total built-up area" value={`${Math.round(totalBuiltUp).toLocaleString()} sqft`} /><PlannerMetric label="Remaining plot area" value={`${Math.round(remainingPlot).toLocaleString()} sqft`} /><PlannerMetric label="Area used for estimate" value={`${Math.round(builtUpArea).toLocaleString()} sqft`} /></div>
-      <div className="mt-5 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-wider text-muted-foreground"><span className="rounded-full bg-orange-500/10 px-3 py-1 text-orange-700 dark:text-orange-300">1 Project setup</span><span>→</span><span className="rounded-full bg-orange-500/10 px-3 py-1 text-orange-700 dark:text-orange-300">2 Rooms</span><span>→</span><span className="rounded-full bg-orange-500/10 px-3 py-1 text-orange-700 dark:text-orange-300">3 Floor plan</span><span>→</span><span className="rounded-full bg-muted px-3 py-1">4 Quantities</span><span>→</span><span className="rounded-full bg-muted px-3 py-1">5 Estimate</span></div>
+      <div className="mt-5 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-wider text-muted-foreground"><span className="rounded-full bg-orange-500/10 px-3 py-1 text-orange-300">1 Project setup</span><span>→</span><span className="rounded-full bg-orange-500/10 px-3 py-1 text-orange-300">2 Rooms</span><span>→</span><span className="rounded-full bg-orange-500/10 px-3 py-1 text-orange-300">3 Floor plan</span><span>→</span><span className="rounded-full bg-muted px-3 py-1">4 Quantities</span><span>→</span><span className="rounded-full bg-muted px-3 py-1">5 Estimate</span></div>
     </section>
   )
 }
@@ -1656,14 +1547,11 @@ function PlannerMetric({ label, value }: { label: string; value: string }) {
  * ==========================================================================*/
 
 const workspaceModules = [
-  { label: "Projects", icon: FolderOpen },
   { label: "Dashboard", icon: LayoutDashboard },
   { label: "House Planner", icon: Home },
   { label: "Floor Plan", icon: Map },
-  { label: "Foundation Plan", icon: Ruler },
   { label: "Quantities", icon: ClipboardList },
   { label: "BOQ", icon: FileSpreadsheet },
-  { label: "Settings", icon: Settings },
 ]
 
 function Sidebar({
@@ -1693,7 +1581,7 @@ function Sidebar({
               <button
                 key={label}
                 onClick={() => { onNavigate(label); if (label === "House Planner" || label === "Floor Plan") document.getElementById("house-planner")?.scrollIntoView({ behavior: "smooth" }) }}
-                className={cn("group relative flex min-h-10 items-center gap-3 rounded-lg px-3 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground", active && "bg-orange-500/10 font-medium text-orange-700 dark:text-orange-300")}
+                className={cn("group relative flex min-h-10 items-center gap-3 rounded-lg px-3 text-left text-sm text-muted-foreground hover:bg-muted hover:text-foreground", active && "bg-orange-500/10 font-medium text-orange-300")}
                 title={collapsed ? label : undefined}
               >
                 {active && <span className="absolute left-0 h-5 w-0.5 rounded-full bg-primary" />}
@@ -1712,7 +1600,7 @@ function Sidebar({
 }
 
 function MobileBottomNav({ activeModule, onNavigate }: { activeModule: string; onNavigate: (module: string) => void }) {
-  const items = workspaceModules.slice(0, 4).concat({ label: "Settings", icon: Settings })
+  const items = workspaceModules
   return (
     <nav className="mobile-bottom-nav fixed inset-x-3 bottom-3 z-50 grid grid-cols-5 rounded-2xl border border-border bg-card/95 p-1 shadow-lg backdrop-blur-xl" aria-label="Mobile navigation">
       {items.map(({ label, icon: Icon }) => <button key={label} onClick={() => { onNavigate(label); document.getElementById(label === "House Planner" || label === "Floor Plan" ? "house-planner" : "top")?.scrollIntoView({ behavior: "smooth" }) }} className={cn("flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-[10px] text-muted-foreground", activeModule === label && "bg-primary/10 text-primary")}><Icon className="size-4" /><span>{label === "House Planner" ? "Planner" : label === "Floor Plan" ? "Plan" : label}</span></button>)}
@@ -1725,24 +1613,12 @@ function MobileBottomNav({ activeModule, onNavigate }: { activeModule: string; o
  * ==========================================================================*/
 
 function Navbar({
-  unit,
-  theme,
-  onUnit,
-  onToggleTheme,
   onExport,
   isCompliant,
 }: {
-  unit: Unit
-  theme: Theme
-  onUnit: (u: Unit) => void
-  onToggleTheme: () => void
   onExport: () => void
   isCompliant: boolean
 }) {
-  const segBase = "rounded-full px-3 py-1 text-xs font-medium transition"
-  const segActive = "bg-red-500/15 text-orange-700 dark:bg-red-400/15 dark:text-orange-300"
-  const segInactive = "text-muted-foreground hover:text-foreground"
-
   return (
     <header className="fixed top-0 z-50 w-full border-b border-border bg-background/95 backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:px-6 lg:px-8">
@@ -1763,83 +1639,22 @@ function Navbar({
 
         {/* DESKTOP CONTROLS */}
         <div className="flex items-center gap-1.5 sm:gap-2">
-          {/* Unit toggle — md+ */}
-          <div className="hidden items-center gap-1 rounded-full border border-slate-200 bg-white/60 p-1 dark:border-white/10 dark:bg-white/[0.03] md:flex">
-            <button onClick={() => onUnit("sqft")} className={cn(segBase, unit === "sqft" ? segActive : segInactive)}>
-              sqft
-            </button>
-            <button onClick={() => onUnit("m2")} className={cn(segBase, unit === "m2" ? segActive : segInactive)}>
-              m²
-            </button>
-          </div>
-
-          {/* Compliance badge — sm+ */}
+          {/* Compliance badge */}
           <Badge
             variant="outline"
             className={cn(
-              "hidden border-slate-200 bg-white/60 font-mono text-[10px] dark:border-white/10 dark:bg-white/[0.03] sm:flex",
-              isCompliant
-                ? "text-emerald-700 dark:text-emerald-300"
-                : "text-amber-700 dark:text-amber-300",
+              "flex shrink-0 border-white/10 bg-white/[0.03] font-mono text-[10px]",
+              isCompliant ? "text-emerald-300" : "text-amber-300",
             )}
           >
             <span
               className={cn(
                 "mr-1.5 h-1.5 w-1.5 rounded-full",
-                isCompliant ? "bg-emerald-500 dark:bg-emerald-400" : "bg-amber-500 dark:bg-amber-400",
+                isCompliant ? "bg-emerald-400" : "bg-amber-400",
               )}
             />
             {isCompliant ? "IS-CODE OK" : "REVIEW"}
           </Badge>
-
-          {/* Theme toggle — always visible. Keep it as a direct button so the preview does not remount a Radix ref on every theme change. */}
-          <Button
-            size="icon"
-            variant="outline"
-            onClick={onToggleTheme}
-            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-            className="h-9 w-9 shrink-0 border-slate-200 bg-white/60 hover:bg-white dark:border-white/10 dark:bg-white/[0.03] dark:hover:bg-white/[0.06]"
-          >
-            <Sun className="h-4 w-4 scale-100 rotate-0 transition-all dark:scale-0 dark:-rotate-90" />
-            <Moon className="absolute h-4 w-4 scale-0 rotate-90 transition-all dark:scale-100 dark:rotate-0" />
-          </Button>
-
-          {/* Mobile settings — visible below lg */}
-          <div className="lg:hidden">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  size="icon"
-                  variant="outline"
-                  aria-label="Settings"
-                  className="h-9 w-9 shrink-0 border-slate-200 bg-white/60 hover:bg-white dark:border-white/10 dark:bg-white/[0.03] dark:hover:bg-white/[0.06]"
-                >
-                  <Settings2 className="h-4 w-4" />
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuLabel className="text-xs uppercase tracking-wider text-muted-foreground">
-                  Units
-                </DropdownMenuLabel>
-                <DropdownMenuRadioGroup value={unit} onValueChange={(v) => onUnit(v as Unit)}>
-                  <DropdownMenuRadioItem value="sqft">Square Feet (sqft)</DropdownMenuRadioItem>
-                  <DropdownMenuRadioItem value="m2">Square Metres (m²)</DropdownMenuRadioItem>
-                </DropdownMenuRadioGroup>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem disabled className="opacity-100">
-                  <span className="flex items-center gap-2 text-xs">
-                    <span
-                      className={cn(
-                        "h-1.5 w-1.5 rounded-full",
-                        isCompliant ? "bg-emerald-500" : "bg-amber-500",
-                      )}
-                    />
-                    {isCompliant ? "IS-Code: All Clear" : "IS-Code: Review Needed"}
-                  </span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
 
           {/* Export — primary CTA */}
           <Button
@@ -1865,17 +1680,11 @@ function Hero({
   isCompliant,
   errorCount,
   warnCount,
-  selectedPreset,
-  onPreset,
-  onReset,
 }: {
   estimate: Estimate
   isCompliant: boolean
   errorCount: number
   warnCount: number
-  selectedPreset: "budget" | "standard" | "premium"
-  onPreset: (p: "budget" | "standard" | "premium") => void
-  onReset: () => void
 }) {
   return (
     <section className="creative-hero relative overflow-hidden rounded-[2rem] border border-[#E8E2EF] p-5 shadow-[0_24px_80px_-38px_rgb(122_76_160_/_0.38)] sm:p-8 lg:p-10">
@@ -1884,7 +1693,7 @@ function Hero({
 
       <div className="relative grid items-center gap-10 md:grid-cols-[minmax(0,1fr)_minmax(280px,0.8fr)]">
         <div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-[#CBB3E8] bg-white/60 px-3 py-1 text-xs shadow-sm dark:bg-white/10">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#CBB3E8] bg-white/10 px-3 py-1 text-xs shadow-sm">
             <span className="relative flex h-2 w-2">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />
               <span className="relative inline-flex h-2 w-2 rounded-full bg-red-400" />
@@ -1899,51 +1708,13 @@ function Hero({
             AI-powered residential construction, cost estimation and structural design tools built for modern India.
           </p>
 
-          <div className="mt-6 flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              aria-pressed={selectedPreset === "budget"}
-              className={cn(
-                "border-border bg-background/60",
-                selectedPreset === "budget" && "border-[#FFD447] bg-[#FFD447] text-[#101010] hover:bg-[#F5C83D]",
-              )}
-              onClick={() => onPreset("budget")}
-            >
-              Budget Preset
-            </Button>
-            <Button
-              variant="outline"
-              aria-pressed={selectedPreset === "standard"}
-              className={cn(
-                "border-border bg-background/60",
-                selectedPreset === "standard" && "border-[#FFD447] bg-[#FFD447] text-[#101010] hover:bg-[#F5C83D]",
-              )}
-              onClick={() => onPreset("standard")}
-            >
-              Standard Preset
-            </Button>
-            <Button
-              variant="outline"
-              aria-pressed={selectedPreset === "premium"}
-              className={cn(
-                "border-border bg-background/60",
-                selectedPreset === "premium" && "border-[#FFD447] bg-[#FFD447] text-[#101010] hover:bg-[#F5C83D]",
-              )}
-              onClick={() => onPreset("premium")}
-            >
-              Premium Preset
-            </Button>
-            <Button variant="ghost" onClick={onReset} className="text-muted-foreground hover:text-foreground">
-              Reset
-            </Button>
-          </div>
         </div>
 
         <div className="relative min-h-[290px] overflow-hidden rounded-[1.75rem] border border-white/60 bg-white/25 p-4 shadow-inner backdrop-blur-sm sm:min-h-[330px]">
           <div className="creative-orbit absolute left-1/2 top-1/2 h-48 w-[22rem] -translate-x-1/2 -translate-y-1/2" />
           <div className="creative-orb absolute left-[22%] top-[16%] h-36 w-36 sm:h-44 sm:w-44" />
           <div className="creative-orb absolute right-[8%] top-[36%] h-32 w-32 opacity-90 sm:h-40 sm:w-40" />
-          <div className="absolute bottom-4 left-4 rounded-2xl border border-white/70 bg-white/85 p-4 shadow-xl backdrop-blur dark:bg-[#211E27]/90">
+          <div className="absolute bottom-4 left-4 rounded-2xl border border-white/70 bg-[#211E27]/90 p-4 shadow-xl backdrop-blur">
             <div className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Estimated Cost</div>
             <div className="mt-1 font-display text-2xl font-semibold">{fmtINR(estimate.total)}</div>
             <div className="mt-2 flex items-center gap-1 text-xs font-semibold text-[#168653]"><span className="h-1.5 w-1.5 rounded-full bg-[#168653]" /> Live estimate</div>
@@ -1951,7 +1722,7 @@ function Hero({
           <div className="chartreuse-panel absolute right-4 top-4 rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em] shadow-lg">India focused</div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 md:col-span-2 md:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 md:col-span-2">
           <StatCard
             icon={Banknote}
             label="Estimated Cost"
@@ -1971,12 +1742,6 @@ function Hero({
             value={isCompliant ? "Pass" : "Review"}
             sub={`${errorCount} error · ${warnCount} warning`}
             tone={isCompliant ? "ok" : errorCount ? "error" : "warning"}
-          />
-          <StatCard
-            icon={Sparkles}
-            label="Embodied CO₂"
-            value={`${fmtNum(estimate.carbonKg / 1000)} t`}
-            sub="approx. cradle-to-gate"
           />
         </div>
       </div>
@@ -2016,8 +1781,8 @@ function StatCard({
         className={cn(
           "mt-2 text-xl font-semibold tracking-tight sm:text-2xl",
           tone === "ok" && "text-emerald-300",
-          tone === "error" && "text-red-500 dark:text-red-400",
-          tone === "warning" && "text-amber-600 dark:text-amber-400",
+        tone === "error" && "text-red-400",
+        tone === "warning" && "text-amber-400",
           accent && "neon-text",
         )}
       >
@@ -2034,12 +1799,10 @@ function StatCard({
 
 function InputPanel({
   inputs,
-  unit,
   set,
   findings,
 }: {
   inputs: Inputs
-  unit: Unit
   set: <K extends keyof Inputs>(k: K, v: Inputs[K]) => void
   findings: ValidationFinding[]
 }) {
@@ -2048,31 +1811,31 @@ function InputPanel({
   return (
     <div className="rounded-2xl glass p-1">
       <Tabs defaultValue="project" className="w-full">
-        <TabsList className="grid w-full grid-cols-4 rounded-2xl bg-slate-100/70 p-1 dark:bg-white/[0.03]">
+        <TabsList className="grid w-full grid-cols-4 rounded-2xl bg-white/[0.03] p-1">
           <TabsTrigger
             value="project"
-            className="gap-1.5 data-[state=active]:bg-red-500/15 data-[state=active]:text-orange-700 dark:data-[state=active]:bg-red-400/15 dark:data-[state=active]:text-red-200"
+            className="gap-1.5 data-[state=active]:bg-red-400/15 data-[state=active]:text-red-200"
           >
             <Building2 className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Project</span>
           </TabsTrigger>
           <TabsTrigger
             value="structure"
-            className="gap-1.5 data-[state=active]:bg-red-500/15 data-[state=active]:text-orange-700 dark:data-[state=active]:bg-red-400/15 dark:data-[state=active]:text-red-200"
+            className="gap-1.5 data-[state=active]:bg-red-400/15 data-[state=active]:text-red-200"
           >
             <Layers3 className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Structure</span>
           </TabsTrigger>
           <TabsTrigger
             value="foundation"
-            className="gap-1.5 data-[state=active]:bg-red-500/15 data-[state=active]:text-orange-700 dark:data-[state=active]:bg-red-400/15 dark:data-[state=active]:text-red-200"
+            className="gap-1.5 data-[state=active]:bg-red-400/15 data-[state=active]:text-red-200"
           >
             <Compass className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Foundation</span>
           </TabsTrigger>
           <TabsTrigger
             value="rates"
-            className="gap-1.5 data-[state=active]:bg-red-500/15 data-[state=active]:text-orange-700 dark:data-[state=active]:bg-red-400/15 dark:data-[state=active]:text-red-200"
+            className="gap-1.5 data-[state=active]:bg-red-400/15 data-[state=active]:text-red-200"
           >
             <Banknote className="h-3.5 w-3.5" />
             <span className="hidden sm:inline">Rates</span>
@@ -2088,27 +1851,27 @@ function InputPanel({
           />
           <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
             <NumberField
-              label={`Plot Length (${unit === "sqft" ? "ft" : "m"})`}
-              value={unit === "sqft" ? inputs.plotLength : +ftToM(inputs.plotLength).toFixed(2)}
-              onChange={(v) => set("plotLength", unit === "sqft" ? v : v / 0.3048)}
+              label="Plot Length (ft)"
+              value={inputs.plotLength}
+              onChange={(v) => set("plotLength", v)}
               min={0}
               step={1}
               finding={findingFor("plotLength")}
               hint="Front-to-back dimension"
             />
             <NumberField
-              label={`Plot Width (${unit === "sqft" ? "ft" : "m"})`}
-              value={unit === "sqft" ? inputs.plotWidth : +ftToM(inputs.plotWidth).toFixed(2)}
-              onChange={(v) => set("plotWidth", unit === "sqft" ? v : v / 0.3048)}
+              label="Plot Width (ft)"
+              value={inputs.plotWidth}
+              onChange={(v) => set("plotWidth", v)}
               min={0}
               step={1}
               finding={findingFor("plotWidth")}
               hint="Side-to-side dimension"
             />
             <NumberField
-              label={`Built-up Area / floor (${unit === "sqft" ? "sqft" : "m²"})`}
-              value={unit === "sqft" ? inputs.builtUpArea : +sqftToM2(inputs.builtUpArea).toFixed(1)}
-              onChange={(v) => set("builtUpArea", unit === "sqft" ? v : v / 0.092903)}
+              label="Built-up Area / floor (sqft)"
+              value={inputs.builtUpArea}
+              onChange={(v) => set("builtUpArea", v)}
               min={0}
               step={10}
               finding={findingFor("builtUpArea")}
@@ -2495,13 +2258,9 @@ function ResultsPanel({
             <dt className="text-xs text-muted-foreground">Labor</dt>
             <dd className="mt-0.5 font-semibold">{fmtINR(estimate.laborCost)}</dd>
           </div>
-          <div>
+          <div className="col-span-2">
             <dt className="text-xs text-muted-foreground">Contingency (5%)</dt>
             <dd className="mt-0.5 font-semibold">{fmtINR(estimate.contingencyCost)}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-muted-foreground">Embodied CO₂</dt>
-            <dd className="mt-0.5 font-semibold">{fmtNum(estimate.carbonKg / 1000)} t</dd>
           </div>
         </dl>
 
@@ -2563,11 +2322,9 @@ function ComplianceBadge({ tone, count, label }: { tone: Severity; count: number
  *  DETAILED BREAKDOWN
  * ==========================================================================*/
 
-function DetailedBreakdown({ estimate, unit }: { estimate: Estimate; unit: Unit }) {
-  const barData = estimate.materials.map((m) => ({ name: m.label.split(" ")[0], cost: Math.round(m.cost) }))
-
+function DetailedBreakdown({ estimate }: { estimate: Estimate }) {
   return (
-    <section className="mt-8 grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+    <section className="mt-8 min-w-0">
       <div className="rounded-2xl glass p-6">
         <div className="flex items-center justify-between">
           <div>
@@ -2656,71 +2413,7 @@ function DetailedBreakdown({ estimate, unit }: { estimate: Estimate; unit: Unit 
         </div>
       </div>
 
-      <div className="rounded-2xl glass p-6">
-        <div className="flex items-center justify-between">
-          <div>
-            <h3 className="text-lg font-semibold tracking-tight">Cost Distribution</h3>
-            <p className="mt-1 text-sm text-muted-foreground">Per-line-item contribution to project total.</p>
-          </div>
-          <Sparkles className="h-5 w-5 text-orange-300" />
-        </div>
-
-        <div className="mt-5 h-72 min-w-0">
-          <ResponsiveContainer width="100%" height={288} minWidth={1} minHeight={1}>
-            <BarChart data={barData} margin={{ top: 8, right: 8, left: -20, bottom: 8 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
-              <XAxis
-                dataKey="name"
-                stroke="rgba(148,163,184,0.7)"
-                fontSize={11}
-                tickLine={false}
-                axisLine={false}
-              />
-              <YAxis
-                stroke="rgba(148,163,184,0.7)"
-                fontSize={11}
-                tickLine={false}
-                axisLine={false}
-                tickFormatter={(v) => (v >= 100000 ? `${(v / 100000).toFixed(1)}L` : `${v / 1000}k`)}
-              />
-              <RTooltip
-                contentStyle={{
-                  background: "rgba(15,23,42,0.95)",
-                  border: "1px solid rgba(34,211,238,0.3)",
-                  borderRadius: 8,
-                  fontSize: 12,
-                }}
-                formatter={(v: number) => fmtINR(v)}
-                cursor={{ fill: "rgba(34,211,238,0.08)" }}
-              />
-              <Bar dataKey="cost" radius={[6, 6, 0, 0]}>
-                {barData.map((_, i) => (
-                  <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-
-        <div className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-3">
-          <KV label="Cement / sqft" value={`${(estimate.materials[0].qty / estimate.totalArea).toFixed(2)} bag`} />
-          <KV label="Steel / sqft" value={`${(estimate.materials[1].qty / estimate.totalArea).toFixed(1)} kg`} />
-          <KV label="Bricks / sqft" value={`${(estimate.materials[4].qty / estimate.totalArea).toFixed(1)} pc`} />
-          <KV label="Cost / sqft" value={fmtINR(estimate.perSqft)} />
-          <KV label="Quality factor" value={`× ${estimate.qualityMult.toFixed(2)}`} />
-          <KV label="Floor factor" value={`× ${estimate.floorMult.toFixed(2)}`} />
-        </div>
-      </div>
     </section>
-  )
-}
-
-function KV({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>
-      <div className="mt-1 font-mono text-sm font-semibold">{value}</div>
-    </div>
   )
 }
 
@@ -2785,13 +2478,10 @@ function ComplianceLog({ findings }: { findings: ValidationFinding[] }) {
  * ==========================================================================*/
 
 function Footer() {
-  const linkClass =
-    "group inline-flex items-center gap-2 rounded-lg px-2 py-1 -mx-2 text-sm transition hover:bg-orange-500/10 hover:text-orange-700 dark:hover:bg-red-400/10 dark:hover:text-orange-300"
-
   return (
     <footer className="border-t border-border bg-muted/40 py-8">
       <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-        <div className="grid gap-8 md:grid-cols-[1.2fr_0.9fr_1fr]">
+        <div className="grid gap-8 md:grid-cols-2">
           <div>
             <div className="flex items-center gap-2">
               <div className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground">
@@ -2804,29 +2494,10 @@ function Footer() {
             <p className="mt-3 max-w-sm text-sm leading-relaxed text-muted-foreground">
               Rule-based construction estimation with transparent IS-code checks.
             </p>
-            <div className="mt-5 flex items-center gap-2 text-xs text-orange-700 dark:text-orange-300">
+            <div className="mt-5 flex items-center gap-2 text-xs text-orange-300">
               <Sparkles className="size-3" />
               <span className="font-mono uppercase tracking-[0.16em]">Created by Siddhu Pogula</span>
             </div>
-          </div>
-
-          <div>
-            <h2 className="text-sm font-semibold tracking-tight">Connect with Siddhu</h2>
-            <p className="mt-1 text-xs text-muted-foreground">Siddhu Pogula Civil Engineering | Construction Technology | BuildCalc</p>
-            <nav aria-label="Siddhu Pogula social links" className="mt-4 flex flex-wrap gap-2">
-              <a href="https://github.com/P-Siddhu" target="_blank" rel="noopener noreferrer" className={linkClass} aria-label="GitHub — P-Siddhu">
-                <Github className="size-3.5 text-red-600 dark:text-red-400" />
-                <span>GitHub</span>
-              </a>
-              <a href="https://www.linkedin.com/in/siddhu-pogula" target="_blank" rel="noopener noreferrer" className={linkClass} aria-label="LinkedIn — Siddhu Pogula">
-                <Linkedin className="size-3.5 text-red-600 dark:text-red-400" />
-                <span>LinkedIn</span>
-              </a>
-              <a href="mailto:siddhupogula7@gmail.com" className={linkClass} aria-label="Email Siddhu Pogula">
-                <Mail className="size-3.5 text-red-600 dark:text-red-400" />
-                <span>Email</span>
-              </a>
-            </nav>
           </div>
 
           <div>
