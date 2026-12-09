@@ -56,6 +56,11 @@ import {
   Maximize2,
   WandSparkles,
   Eye,
+  Search,
+  Archive,
+  RotateCw,
+  MoreHorizontal,
+  FolderOpen,
 } from "lucide-react"
 import {
   Cell,
@@ -68,7 +73,12 @@ import {
   CartesianGrid,
 } from "recharts"
 
+import dynamic from "next/dynamic"
 import { cn } from "@/lib/utils"
+import { FoundationPlan, type FoundationSnapshot } from "@/components/foundation-plan"
+import { QuantitiesBOQ, type QuantitiesSnapshot } from "@/components/quantities-boq"
+
+const House3DView = dynamic(() => import("@/components/house-3d-view").then((module) => module.House3DView), { ssr: false, loading: () => <div className="flex min-h-[360px] items-center justify-center rounded-2xl border border-border/70 bg-muted p-6 text-sm text-muted-foreground">Loading interactive 3D house…</div> })
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { Input } from "@/components/ui/input"
@@ -134,6 +144,18 @@ type Inputs = {
   laborRate: number // ₹/sqft (skilled+unskilled bundle)
 }
 
+type ProjectRecord = {
+  id: string
+  name: string
+  status: "active" | "archived"
+  inputs: Inputs
+  plannerSnapshot: PlannerSnapshot | null
+  foundationSnapshot?: FoundationSnapshot | null
+  quantitiesSnapshot?: QuantitiesSnapshot | null
+  createdAt: string
+  updatedAt: string
+}
+
 type State = {
   unit: Unit
   orientation: Orientation
@@ -145,6 +167,7 @@ type Action =
   | { type: "SET_ORIENTATION"; orientation: Orientation }
   | { type: "SET_INPUT"; key: keyof Inputs; value: Inputs[keyof Inputs] }
   | { type: "RESET" }
+  | { type: "LOAD_PROJECT"; inputs: Inputs }
   | { type: "PRESET"; preset: "budget" | "standard" | "premium" }
 
 const DEFAULT_INPUTS: Inputs = {
@@ -168,6 +191,9 @@ const DEFAULT_INPUTS: Inputs = {
   laborRate: 320,
 }
 
+const PROJECTS_STORAGE_KEY = "buildcalc-projects-v3"
+const ACTIVE_PROJECT_STORAGE_KEY = "buildcalc-active-project-v3"
+
 const initialState: State = {
   unit: "sqft",
   orientation: "portrait",
@@ -184,6 +210,8 @@ function reducer(state: State, action: Action): State {
       return { ...state, inputs: { ...state.inputs, [action.key]: action.value } }
     case "RESET":
       return { ...state, inputs: DEFAULT_INPUTS }
+    case "LOAD_PROJECT":
+      return { ...state, inputs: { ...DEFAULT_INPUTS, ...action.inputs } }
     case "PRESET": {
       const map: Record<typeof action.preset, Partial<Inputs>> = {
         budget: { quality: "standard", concreteGrade: "M20", steelGrade: "Fe415", slabThickness: 110 },
@@ -680,6 +708,68 @@ export default function Page() {
   const [sidebarCollapsed, setSidebarCollapsed] = React.useState(false)
   const [activeModule, setActiveModule] = React.useState("Dashboard")
   const [plannerSnapshot, setPlannerSnapshot] = React.useState<PlannerSnapshot | null>(null)
+  const [foundationSnapshot, setFoundationSnapshot] = React.useState<FoundationSnapshot | null>(null)
+  const [quantitiesSnapshot, setQuantitiesSnapshot] = React.useState<QuantitiesSnapshot | null>(null)
+  const [projects, setProjects] = React.useState<ProjectRecord[]>([])
+  const [activeProjectId, setActiveProjectId] = React.useState<string | null>(null)
+  const [projectQuery, setProjectQuery] = React.useState("")
+  const [projectFilter, setProjectFilter] = React.useState<"all" | "active" | "archived">("all")
+  const [saveStatus, setSaveStatus] = React.useState<"loading" | "saved" | "saving" | "error">("loading")
+  const [reportSections, setReportSections] = React.useState({ cover: true, architectural: true, structural: true, quantities: true, assumptions: true })
+  const [reportStatus, setReportStatus] = React.useState<"idle" | "generating" | "error">("idle")
+  const [reportError, setReportError] = React.useState("")
+  const hasHydratedProject = React.useRef(false)
+  const saveTimer = React.useRef<number | null>(null)
+
+  React.useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(PROJECTS_STORAGE_KEY)
+      const legacyRaw = window.localStorage.getItem("buildcalc-project-v2")
+      let stored: ProjectRecord[] = raw ? JSON.parse(raw) : []
+      if (!Array.isArray(stored) || stored.some((project) => !project.id || !project.inputs)) stored = []
+      if (!stored.length && legacyRaw) {
+        const legacy = JSON.parse(legacyRaw) as { inputs?: Inputs; plannerSnapshot?: PlannerSnapshot }
+        const now = new Date().toISOString()
+        stored = [{ id: crypto.randomUUID(), name: "My residential project", status: "active", inputs: { ...DEFAULT_INPUTS, ...legacy.inputs }, plannerSnapshot: legacy.plannerSnapshot ?? null, createdAt: now, updatedAt: now }]
+      }
+      if (!stored.length) {
+        const now = new Date().toISOString()
+        stored = [{ id: crypto.randomUUID(), name: "My residential project", status: "active", inputs: DEFAULT_INPUTS, plannerSnapshot: null, createdAt: now, updatedAt: now }]
+      }
+      const selected = window.localStorage.getItem(ACTIVE_PROJECT_STORAGE_KEY)
+      const active = stored.find((project) => project.id === selected) ?? stored.find((project) => project.status === "active") ?? stored[0]
+      setProjects(stored)
+      setActiveProjectId(active.id)
+      dispatch({ type: "LOAD_PROJECT", inputs: active.inputs })
+  setPlannerSnapshot(active.plannerSnapshot)
+  setFoundationSnapshot(active.foundationSnapshot ?? null)
+  setQuantitiesSnapshot(active.quantitiesSnapshot ?? null)
+  } catch {
+      setSaveStatus("error")
+    } finally {
+      hasHydratedProject.current = true
+      setSaveStatus("saved")
+    }
+  }, [])
+
+  React.useEffect(() => {
+    if (!hasHydratedProject.current || !activeProjectId) return
+    setSaveStatus("saving")
+    if (saveTimer.current) window.clearTimeout(saveTimer.current)
+    saveTimer.current = window.setTimeout(() => {
+      try {
+        const now = new Date().toISOString()
+        const nextProjects = projects.map((project) => project.id === activeProjectId ? { ...project, inputs, plannerSnapshot, foundationSnapshot, quantitiesSnapshot, updatedAt: now } : project)
+        window.localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(nextProjects))
+        window.localStorage.setItem(ACTIVE_PROJECT_STORAGE_KEY, activeProjectId)
+        setProjects(nextProjects)
+        setSaveStatus("saved")
+      } catch {
+        setSaveStatus("error")
+      }
+    }, 350)
+    return () => { if (saveTimer.current) window.clearTimeout(saveTimer.current) }
+  }, [inputs, plannerSnapshot, foundationSnapshot, quantitiesSnapshot, activeProjectId])
 
   React.useEffect(() => {
     const updateProgress = () => {
@@ -701,7 +791,81 @@ export default function Page() {
   const set = <K extends keyof Inputs>(key: K, value: Inputs[K]) =>
     dispatch({ type: "SET_INPUT", key, value: value as Inputs[keyof Inputs] })
 
+  const persistProjects = React.useCallback((nextProjects: ProjectRecord[]) => {
+    try {
+      window.localStorage.setItem(PROJECTS_STORAGE_KEY, JSON.stringify(nextProjects))
+      setProjects(nextProjects)
+      setSaveStatus("saved")
+      return true
+    } catch {
+      setSaveStatus("error")
+      return false
+    }
+  }, [])
+
+  const switchProject = React.useCallback((project: ProjectRecord) => {
+    if (project.id === activeProjectId) return
+    if (saveStatus === "saving") return
+    setActiveProjectId(project.id)
+    window.localStorage.setItem(ACTIVE_PROJECT_STORAGE_KEY, project.id)
+    dispatch({ type: "LOAD_PROJECT", inputs: project.inputs })
+  setPlannerSnapshot(project.plannerSnapshot)
+  setFoundationSnapshot(project.foundationSnapshot ?? null)
+  setQuantitiesSnapshot(project.quantitiesSnapshot ?? null)
+  setActiveModule("Dashboard")
+  }, [activeProjectId, saveStatus])
+
+  const createProject = React.useCallback(() => {
+    const now = new Date().toISOString()
+    const project: ProjectRecord = { id: crypto.randomUUID(), name: `New project ${projects.length + 1}`, status: "active", inputs: DEFAULT_INPUTS, plannerSnapshot: null, createdAt: now, updatedAt: now }
+    const next = [...projects, project]
+    if (!persistProjects(next)) return
+    setActiveProjectId(project.id)
+    window.localStorage.setItem(ACTIVE_PROJECT_STORAGE_KEY, project.id)
+    dispatch({ type: "LOAD_PROJECT", inputs: project.inputs })
+  setPlannerSnapshot(null)
+  setFoundationSnapshot(null)
+  setQuantitiesSnapshot(null)
+  setActiveModule("Dashboard")
+  }, [persistProjects, projects])
+
+  const renameProject = React.useCallback((project: ProjectRecord) => {
+    const name = window.prompt("Project name", project.name)?.trim()
+    if (!name || name === project.name) return
+    persistProjects(projects.map((item) => item.id === project.id ? { ...item, name, updatedAt: new Date().toISOString() } : item))
+  }, [persistProjects, projects])
+
+  const duplicateProject = React.useCallback((project: ProjectRecord) => {
+    const now = new Date().toISOString()
+    const copy = { ...project, id: crypto.randomUUID(), name: `${project.name} copy`, createdAt: now, updatedAt: now, status: "active" as const }
+    persistProjects([...projects, copy])
+    switchProject(copy)
+  }, [persistProjects, projects, switchProject])
+
+  const updateProjectStatus = React.useCallback((project: ProjectRecord, status: ProjectRecord["status"]) => {
+    if (status === "archived" && !window.confirm(`Archive ${project.name}?`)) return
+    persistProjects(projects.map((item) => item.id === project.id ? { ...item, status, updatedAt: new Date().toISOString() } : item))
+  }, [persistProjects, projects])
+
+  const deleteProject = React.useCallback((project: ProjectRecord) => {
+    if (projects.length === 1) return
+    if (!window.confirm(`Delete ${project.name}? This cannot be undone.`)) return
+    const next = projects.filter((item) => item.id !== project.id)
+    persistProjects(next)
+    if (project.id === activeProjectId) switchProject(next[0])
+  }, [activeProjectId, persistProjects, projects, switchProject])
+
+  const filteredProjects = projects.filter((project) => {
+    const matchesQuery = project.name.toLowerCase().includes(projectQuery.toLowerCase())
+    return matchesQuery && (projectFilter === "all" || project.status === projectFilter)
+  }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+
   const handleExportPDF = React.useCallback(async () => {
+    if (reportStatus === "generating") return
+    setReportStatus("generating")
+    setReportError("")
+    const snapshotRevision = new Date().toISOString()
+    try {
     const [{ default: jsPDF }, autoTableMod] = await Promise.all([
       import("jspdf"),
       import("jspdf-autotable"),
@@ -886,6 +1050,40 @@ export default function Page() {
       })
     }
 
+    if (reportSections.structural && foundationSnapshot) {
+      doc.addPage("a3", "landscape")
+      const structuralW = doc.internal.pageSize.getWidth()
+      doc.setFillColor(17, 24, 39); doc.rect(0, 0, structuralW, 54, "F")
+      doc.setTextColor(255, 255, 255); doc.setFont("helvetica", "bold"); doc.setFontSize(17); doc.text("Foundation & Structural Plan", 36, 30)
+      doc.setFontSize(9); doc.setFont("helvetica", "normal"); doc.text("PRELIMINARY — NOT FOR CONSTRUCTION", structuralW - 36, 30, { align: "right" })
+      doc.setTextColor(17, 24, 39); doc.setFontSize(9); doc.text(`Foundation type: ${foundationSnapshot.foundationType} · ${foundationSnapshot.columns.length} column(s) · ${foundationSnapshot.footings.length} footing(s)`, 36, 76)
+      doc.setDrawColor(31, 41, 55); doc.setLineWidth(1); doc.rect(36, 94, structuralW - 72, 340)
+      doc.setFontSize(8); doc.text("Building footprint / structural review drawing", 48, 112)
+      ;(plannerSnapshot?.roomsByFloor.ground ?? []).forEach((room) => { const x = 60 + (room.x / 100) * (structuralW - 120); const y = 130 + (room.y / 70) * 260; const w = Math.max(24, room.length / Math.max(plannerSnapshot?.plotLength ?? inputs.plotLength, 1) * (structuralW - 120)); const h = Math.max(18, room.width / Math.max(plannerSnapshot?.plotWidth ?? inputs.plotWidth, 1) * 260); doc.setDrawColor(75, 85, 99); doc.setLineWidth(0.5); doc.rect(x, y, w, h); })
+      foundationSnapshot.columns.forEach((column) => { const x = 60 + (column.x / 100) * (structuralW - 120); const y = 130 + (column.y / 70) * 260; doc.setFillColor(17, 24, 39); doc.rect(x - 4, y - 4, 8, 8, "F"); doc.setTextColor(17, 24, 39); doc.setFontSize(8); doc.text(column.id, x + 7, y + 3) })
+      autoTable(doc, { startY: 462, head: [["Column", "Grid", "Section", "Status" ]], body: foundationSnapshot.columns.length ? foundationSnapshot.columns.map((c) => [c.id, `${c.gridX}${c.gridY}`, c.section, c.status]) : [["—", "—", "Not entered", "Preliminary"]], theme: "grid", styles: { fontSize: 8 }, headStyles: { fillColor: [17, 24, 39] } })
+      doc.setTextColor(185, 28, 28); doc.setFontSize(9); doc.text("Structural inputs, loads, soil data, footing sizes, reinforcement, and approval must be supplied and reviewed by a qualified engineer.", 36, doc.internal.pageSize.getHeight() - 34)
+    }
+
+    if (reportSections.quantities) {
+      doc.addPage()
+      doc.setTextColor(17, 24, 39); doc.setFont("helvetica", "bold"); doc.setFontSize(18); doc.text("Quantity & Cost Summary", 40, 42)
+      doc.setFont("helvetica", "normal"); doc.setFontSize(9); doc.text("Snapshot revision: " + snapshotRevision, 40, 58)
+      autoTable(doc, { startY: 78, head: [["Category", "Amount (₹)", "Status"]], body: estimate.materials.map((m) => [m.label, fmtNum(m.cost), "Geometry / estimator"]), theme: "grid", styles: { fontSize: 9 }, headStyles: { fillColor: [17, 24, 39] } })
+      const costY = ((doc as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? 100) + 24
+      autoTable(doc, { startY: costY, head: [["Cost component", "Amount"]], body: [["Material subtotal", fmtINR(estimate.subTotal - estimate.laborCost)], ["Labour", fmtINR(estimate.laborCost)], ["Contingency", fmtINR(estimate.contingencyCost)], ["Total estimate", fmtINR(estimate.total)], ["Cost / sqft", fmtINR(estimate.perSqft)]], theme: "striped", styles: { fontSize: 10 }, headStyles: { fillColor: [17, 24, 39] } })
+      doc.setTextColor(146, 64, 14); doc.setFontSize(9); doc.text("Phase 5 rows with unavailable structural or excavation inputs remain pending in the application and are not invented here.", 40, doc.internal.pageSize.getHeight() - 38)
+    }
+
+    if (reportSections.assumptions) {
+      doc.addPage()
+      doc.setTextColor(17, 24, 39); doc.setFont("helvetica", "bold"); doc.setFontSize(18); doc.text("Assumptions, Warnings & Register", 40, 42)
+      doc.setFont("helvetica", "normal"); doc.setFontSize(10)
+      const warnings = ["This report is generated from one saved project snapshot.", "Architectural plans and visualization are preliminary and not construction drawings.", "Foundation status is preliminary unless the saved review record says otherwise.", "Missing soil, structural load, reinforcement, excavation, and approval data are not fabricated.", `Export revision: ${snapshotRevision}`, `Project revision: ${activeProjectId ?? "unsaved"}`]
+      warnings.forEach((warning, index) => doc.text("• " + warning, 48, 80 + index * 22))
+      autoTable(doc, { startY: 240, head: [["Drawing", "Status", "Revision"]], body: [["Architectural floor plan", plannerSnapshot ? "Preliminary" : "Unavailable", snapshotRevision], ["Foundation plan", foundationSnapshot ? "Preliminary / review required" : "Unavailable", foundationSnapshot?.updatedAt ?? "—"], ["Quantity estimate", estimate ? "Indicative" : "Unavailable", snapshotRevision]], theme: "grid", styles: { fontSize: 9 }, headStyles: { fillColor: [17, 24, 39] } })
+    }
+
     // Footer
     const pageCount = doc.getNumberOfPages()
     for (let p = 1; p <= pageCount; p++) {
@@ -901,7 +1099,12 @@ export default function Page() {
     }
 
     doc.save(`BuildCalc-Pro_${inputs.builtUpArea}sqft_${Date.now()}.pdf`)
-  }, [inputs, estimate, findings, isCompliant, errorCount, orientation])
+    setReportStatus("idle")
+    } catch (error) {
+      setReportStatus("error")
+      setReportError(error instanceof Error ? error.message : "PDF generation failed. Please retry.")
+    }
+  }, [inputs, estimate, findings, isCompliant, errorCount, orientation, reportSections, reportStatus, plannerSnapshot, foundationSnapshot, activeProjectId])
 
   return (
     <TooltipProvider delayDuration={200}>
@@ -922,7 +1125,42 @@ export default function Page() {
           isCompliant={isCompliant}
         />
 
-        <main className="app-workspace mx-auto w-full min-w-0 px-3 pb-20 pt-24 sm:px-5 lg:px-7 xl:px-8">
+  <main className="app-workspace mx-auto w-full min-w-0 px-3 pb-20 pt-24 sm:px-5 lg:px-7 xl:px-8">
+  <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-border bg-card/70 px-4 py-3 text-xs shadow-sm">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className={cn("h-2 w-2 rounded-full", saveStatus === "saved" ? "bg-[#168653]" : saveStatus === "error" ? "bg-primary" : "animate-pulse bg-[#D4FF3F]")} />
+              <span className="truncate font-medium">{projects.find((project) => project.id === activeProjectId)?.name ?? "Project workspace"}</span>
+              <span className="hidden text-muted-foreground sm:inline">Local workspace</span>
+            </div>
+            <span className="shrink-0 text-muted-foreground">{saveStatus === "saving" ? "Saving…" : saveStatus === "error" ? "Save failed" : saveStatus === "loading" ? "Loading…" : "Saved locally"}</span>
+          </div>
+          {activeModule === "Projects" && (
+            <section className="mb-8 rounded-[2rem] border border-border bg-card p-4 shadow-sm sm:p-6" aria-labelledby="projects-heading">
+              <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+                <div>
+                  <div className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">Local workspace</div>
+                  <h1 id="projects-heading" className="editorial mt-2 text-4xl font-semibold">Projects</h1>
+                  <p className="mt-2 text-sm text-muted-foreground">Saved on this device. Cloud sync and collaboration are not enabled.</p>
+                </div>
+                <Button onClick={createProject} className="bg-primary text-primary-foreground"><Plus className="mr-2 size-4" /> New project</Button>
+              </div>
+              <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+                <div className="relative flex-1"><Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" /><Input value={projectQuery} onChange={(event) => setProjectQuery(event.target.value)} placeholder="Search projects" className="pl-9" aria-label="Search projects" /></div>
+                <Select value={projectFilter} onValueChange={(value) => setProjectFilter(value as typeof projectFilter)}><SelectTrigger className="w-full sm:w-44"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="all">All projects</SelectItem><SelectItem value="active">Active</SelectItem><SelectItem value="archived">Archived</SelectItem></SelectContent></Select>
+              </div>
+              <div className="mt-6 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {filteredProjects.length === 0 ? <div className="col-span-full rounded-2xl border border-dashed border-border p-10 text-center"><FolderOpen className="mx-auto size-8 text-muted-foreground" /><p className="mt-3 font-medium">No projects found</p><p className="mt-1 text-sm text-muted-foreground">Create a project or adjust your filters.</p></div> : filteredProjects.map((project) => {
+                  const isActive = project.id === activeProjectId
+                  return <article key={project.id} className={cn("rounded-2xl border p-4 transition-colors", isActive ? "border-[#D4FF3F] bg-[#D4FF3F]/10" : "border-border bg-background/50")}>
+                    <div className="flex items-start justify-between gap-3"><button className="min-w-0 text-left" onClick={() => switchProject(project)}><h2 className="truncate font-semibold">{project.name}</h2><p className="mt-1 text-xs text-muted-foreground">Modified {new Date(project.updatedAt).toLocaleDateString("en-IN")}</p></button><Badge variant={project.status === "active" ? "default" : "secondary"}>{project.status}</Badge></div>
+                    <div className="mt-4 flex flex-wrap gap-2 text-xs text-muted-foreground"><span className="rounded-full bg-muted px-2 py-1">Estimator</span>{project.plannerSnapshot && <span className="rounded-full bg-muted px-2 py-1">Planner</span>}<span className="rounded-full bg-muted px-2 py-1">Local only</span></div>
+                    <div className="mt-4 flex flex-wrap gap-2"><Button size="sm" onClick={() => switchProject(project)} variant={isActive ? "default" : "outline"}>{isActive ? "Open workspace" : "Open project"}</Button><Button size="sm" variant="ghost" onClick={() => renameProject(project)} aria-label={`Rename ${project.name}`}>Rename</Button><Button size="sm" variant="ghost" onClick={() => duplicateProject(project)} aria-label={`Duplicate ${project.name}`}><Copy className="size-4" /></Button><Button size="sm" variant="ghost" onClick={() => updateProjectStatus(project, project.status === "active" ? "archived" : "active")} aria-label={`${project.status === "active" ? "Archive" : "Restore"} ${project.name}`}>{project.status === "active" ? <Archive className="size-4" /> : <RotateCw className="size-4" />}</Button>{projects.length > 1 && <Button size="sm" variant="ghost" className="text-primary" onClick={() => deleteProject(project)} aria-label={`Delete ${project.name}`}><Trash2 className="size-4" /></Button>}</div>
+                  </article>
+                })}
+              </div>
+            </section>
+          )}
+          {activeModule !== "Projects" && <>
           <Hero
             estimate={estimate}
             isCompliant={isCompliant}
@@ -939,12 +1177,16 @@ export default function Page() {
             onReset={() => dispatch({ type: "RESET" })}
           />
 
+  {activeModule === "Foundation Plan" && <FoundationPlan rooms={plannerSnapshot?.roomsByFloor.ground ?? []} plotLength={plannerSnapshot?.plotLength ?? inputs.plotLength} plotWidth={plannerSnapshot?.plotWidth ?? inputs.plotWidth} setbacks={plannerSnapshot?.setbacks ?? { front: 5, rear: 3, left: 3, right: 3 }} initialSnapshot={foundationSnapshot} onSnapshotChange={setFoundationSnapshot} />}
+  {activeModule === "Quantities" && <QuantitiesBOQ rooms={plannerSnapshot?.roomsByFloor.ground ?? []} foundation={foundationSnapshot} initialSnapshot={quantitiesSnapshot} onSnapshotChange={setQuantitiesSnapshot} />}
+
   <HousePlanner
   plotLength={inputs.plotLength}
   plotWidth={inputs.plotWidth}
   builtUpArea={inputs.builtUpArea}
   onBuiltUpAreaChange={(area) => set("builtUpArea", area)}
   onSnapshotChange={setPlannerSnapshot}
+  initialSnapshot={plannerSnapshot}
   />
 
           <div className="mt-8 grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(300px,2fr)]">
@@ -961,6 +1203,13 @@ export default function Page() {
           <DetailedBreakdown estimate={estimate} unit={unit} />
 
           <ComplianceLog findings={findings} />
+
+          <section className="mt-8 rounded-2xl border border-border bg-card/70 p-4 shadow-sm sm:p-6" aria-labelledby="report-export-heading">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between"><div><div className="text-xs font-semibold uppercase tracking-[0.18em] text-primary">Phase 6 · document export</div><h2 id="report-export-heading" className="mt-1 text-lg font-semibold">Residential Construction Design Report</h2><p className="text-xs text-muted-foreground">One saved project snapshot · preliminary engineering status is preserved.</p></div><Button onClick={handleExportPDF} disabled={reportStatus === "generating"}><Download className="mr-2 size-4" />{reportStatus === "generating" ? "Generating…" : reportStatus === "error" ? "Retry PDF" : "Generate Construction PDF"}</Button></div>
+            <div className="mt-3 flex flex-wrap gap-3 text-xs">{Object.entries(reportSections).map(([key, enabled]) => <label key={key} className="flex items-center gap-1.5"><input type="checkbox" checked={enabled} onChange={(event) => setReportSections((current) => ({ ...current, [key]: event.target.checked }))} />{key[0].toUpperCase() + key.slice(1)}</label>)}</div>
+            {reportError && <p role="alert" className="mt-2 text-xs text-destructive">{reportError}</p>}
+          </section>
+          </>}
         </main>
 
         <Footer />
@@ -974,6 +1223,16 @@ export default function Page() {
  *  HOUSE PLANNER + 2D FLOOR PLAN
  * ==========================================================================*/
 
+type PlannerOpening = {
+  id: string
+  type: "door" | "window" | "sliding" | "double" | "ventilator"
+  wall: "top" | "right" | "bottom" | "left"
+  offset: number
+  width: number
+  height: number
+  sillHeight?: number
+}
+
 type PlannerRoom = {
   id: string
   name: string
@@ -986,6 +1245,8 @@ type PlannerRoom = {
   notes: string
   x: number
   y: number
+  locked?: boolean
+  openings?: PlannerOpening[]
 }
 
 type PlannerFloor = "ground" | "first" | "second"
@@ -998,6 +1259,7 @@ type PlannerSnapshot = {
   floors: string
   setbacks: { front: number; rear: number; left: number; right: number }
   roomsByFloor: Record<PlannerFloor, PlannerRoom[]>
+  generatedAt?: string
 }
 
 const ROOM_PRESETS = [
@@ -1006,9 +1268,9 @@ const ROOM_PRESETS = [
 ]
 
 const initialPlannerRooms: PlannerRoom[] = [
-  { id: "living", name: "Living / Hall", preset: "Living / Hall", length: 16, width: 12, unit: "ft", door: 1, windows: 2, notes: "Main family gathering space", x: 4, y: 4 },
+  { id: "living", name: "Living / Hall", preset: "Living / Hall", length: 16, width: 10, unit: "ft", door: 1, windows: 2, notes: "Main family gathering space", x: 4, y: 4 },
   { id: "kitchen", name: "Kitchen", preset: "Kitchen", length: 10, width: 8, unit: "ft", door: 1, windows: 1, notes: "Provide exhaust and service access", x: 22, y: 4 },
-  { id: "master", name: "Master Bedroom", preset: "Master Bedroom", length: 14, width: 12, unit: "ft", door: 1, windows: 2, notes: "", x: 4, y: 18 },
+  { id: "master", name: "Master Bedroom", preset: "Master Bedroom", length: 14, width: 10, unit: "ft", door: 1, windows: 2, notes: "", x: 4, y: 18 },
   { id: "bath", name: "Bathroom", preset: "Bathroom", length: 7, width: 5, unit: "ft", door: 1, windows: 1, notes: "Wet area", x: 22, y: 18 },
 ]
 
@@ -1023,12 +1285,14 @@ function HousePlanner({
   builtUpArea,
   onBuiltUpAreaChange,
   onSnapshotChange,
+  initialSnapshot,
 }: {
   plotLength: number
   plotWidth: number
   builtUpArea: number
   onBuiltUpAreaChange: (area: number) => void
   onSnapshotChange: (snapshot: PlannerSnapshot) => void
+  initialSnapshot: PlannerSnapshot | null
 }) {
   const [floor, setFloor] = React.useState<PlannerFloor>("ground")
   const [plannerPlotLength, setPlannerPlotLength] = React.useState(plotLength)
@@ -1049,6 +1313,19 @@ function HousePlanner({
   const [drag, setDrag] = React.useState<{ id: string; x: number; y: number; px: number; py: number } | null>(null)
   const [vastuMode, setVastuMode] = React.useState(false)
   const [isArranging, setIsArranging] = React.useState(false)
+  const [viewMode, setViewMode] = React.useState<"2D" | "3D">("2D")
+  const [selectedWall, setSelectedWall] = React.useState<{ roomId: string; wall: PlannerOpening["wall"] } | null>(null)
+  const [openingType, setOpeningType] = React.useState<PlannerOpening["type"]>("door")
+  const [openingWidth, setOpeningWidth] = React.useState(3)
+  const [planMessage, setPlanMessage] = React.useState("")
+  const [showDimensions, setShowDimensions] = React.useState(true)
+  const [showRoomLabels, setShowRoomLabels] = React.useState(true)
+  const [showOpenings, setShowOpenings] = React.useState(true)
+  const [showGrid, setShowGrid] = React.useState(true)
+  const [drawingScale, setDrawingScale] = React.useState("1:100")
+  const skipSnapshotRef = React.useRef(false)
+  const initialSnapshotRef = React.useRef<PlannerSnapshot | null>(initialSnapshot)
+  initialSnapshotRef.current = initialSnapshot
 
   const rooms = roomsByFloor[floor]
   const selected = rooms.find((room) => room.id === selectedId) ?? rooms[0]
@@ -1056,9 +1333,32 @@ function HousePlanner({
   const totalRoomArea = rooms.reduce((sum, room) => sum + roomArea(room), 0)
   const totalBuiltUp = Object.values(roomsByFloor).reduce((sum, floorRooms) => sum + floorRooms.reduce((s, room) => s + roomArea(room), 0), 0)
   const remainingPlot = Math.max(0, plotArea - totalRoomArea)
+  const displayFactor = plotUnit === "m" ? 0.3048 : 1
+  const formatDimension = (value: number) => `${(value * displayFactor).toFixed(value * displayFactor < 10 ? 1 : 0)} ${plotUnit}`
+  const plotWidthCanvas = 96
+  const plotHeightCanvas = 66
+  const roomCanvasWidth = (room: PlannerRoom) => room.length / Math.max(plannerPlotLength, 1) * plotWidthCanvas
+  const roomCanvasHeight = (room: PlannerRoom) => room.width / Math.max(plannerPlotWidth, 1) * plotHeightCanvas
 
   React.useEffect(() => {
-    onSnapshotChange({
+    if (!initialSnapshot) return
+    skipSnapshotRef.current = true
+    setPlannerPlotLength(initialSnapshot.plotLength)
+    setPlannerPlotWidth(initialSnapshot.plotWidth)
+    setPlotUnit(initialSnapshot.plotUnit)
+    setPlotOrientation(initialSnapshot.plotOrientation)
+    setFloors(initialSnapshot.floors)
+    setSetbacks(initialSnapshot.setbacks)
+    setRoomsByFloor(initialSnapshot.roomsByFloor)
+    setSelectedId(initialSnapshot.roomsByFloor.ground[0]?.id ?? "")
+  }, [initialSnapshot])
+
+  React.useEffect(() => {
+    if (skipSnapshotRef.current) {
+      skipSnapshotRef.current = false
+      return
+    }
+    const snapshot = {
       plotLength: plannerPlotLength,
       plotWidth: plannerPlotWidth,
       plotUnit,
@@ -1066,7 +1366,18 @@ function HousePlanner({
       floors,
       setbacks,
       roomsByFloor,
-    })
+    }
+    const comparable = (value: Partial<PlannerSnapshot> | null) => value ? JSON.stringify({
+      plotLength: value.plotLength,
+      plotWidth: value.plotWidth,
+      plotUnit: value.plotUnit,
+      plotOrientation: value.plotOrientation,
+      floors: value.floors,
+      setbacks: value.setbacks,
+      roomsByFloor: value.roomsByFloor,
+    }) : ""
+    if (comparable(snapshot) === comparable(initialSnapshotRef.current)) return
+    onSnapshotChange({ ...snapshot, generatedAt: new Date().toISOString() })
   }, [plannerPlotLength, plannerPlotWidth, plotUnit, plotOrientation, floors, setbacks, roomsByFloor, onSnapshotChange])
 
   React.useEffect(() => {
@@ -1142,6 +1453,86 @@ function HousePlanner({
     setDrag(null)
   }
 
+  const generateFloorPlan = () => {
+    const usableLength = Math.max(1, plannerPlotLength - setbacks.left - setbacks.right)
+    const usableWidth = Math.max(1, plannerPlotWidth - setbacks.front - setbacks.rear)
+    const requested = rooms.length ? rooms : initialPlannerRooms
+    const cols = usableLength >= 42 ? 3 : 2
+    const rows = Math.max(1, Math.ceil(requested.length / cols))
+    const cellLength = usableLength / cols
+    const cellWidth = usableWidth / rows
+    const generated = requested.map((room, index) => {
+      const col = index % cols
+      const row = Math.floor(index / cols)
+      // Every room occupies a full grid cell: adjacent cells therefore share the exact same wall coordinates.
+      return {
+        ...room,
+        length: Number(cellLength.toFixed(3)),
+        width: Number(cellWidth.toFixed(3)),
+        x: Number((2 + ((setbacks.left + col * cellLength) / plannerPlotLength) * 96).toFixed(3)),
+        y: Number((2 + ((setbacks.front + row * cellWidth) / plannerPlotWidth) * 66).toFixed(3)),
+        openings: room.openings ?? [],
+      }
+    })
+    const minimums = requested.filter((room) => room.length > cellLength || room.width > cellWidth)
+    if (minimums.length > 0) {
+      setPlanMessage(`${minimums.length} requested room size${minimums.length === 1 ? "" : "s"} exceed the connected grid cell. Increase the plot, reduce preferred dimensions, or remove optional rooms.`)
+      return
+    }
+    setPlanMessage(`Generated ${generated.length} connected rooms with shared walls inside the ${Math.round(usableLength)} × ${Math.round(usableWidth)} ${plotUnit} buildable footprint.`)
+    setIsArranging(true)
+    updateRooms(generated)
+    window.setTimeout(() => setIsArranging(false), 450)
+  }
+
+  const getPlanIssues = (candidateRooms = rooms) => {
+    const issues: string[] = []
+    const tolerance = 0.05
+    candidateRooms.forEach((room) => {
+      if (room.x < 2 - tolerance || room.y < 2 - tolerance) issues.push(`${room.name} extends outside the plot boundary.`)
+      if (room.x + room.length / Math.max(plannerPlotLength, 1) * 96 > 98 + tolerance || room.y + room.width / Math.max(plannerPlotWidth, 1) * 66 > 68 + tolerance) issues.push(`${room.name} extends beyond the plot boundary.`)
+    })
+    candidateRooms.forEach((room, index) => candidateRooms.slice(index + 1).forEach((other) => {
+      const roomRight = room.x + room.length / Math.max(plannerPlotLength, 1) * 96
+      const otherRight = other.x + other.length / Math.max(plannerPlotLength, 1) * 96
+      const roomBottom = room.y + room.width / Math.max(plannerPlotWidth, 1) * 66
+      const otherBottom = other.y + other.width / Math.max(plannerPlotWidth, 1) * 66
+      const overlapX = Math.min(roomRight, otherRight) - Math.max(room.x, other.x)
+      const overlapY = Math.min(roomBottom, otherBottom) - Math.max(room.y, other.y)
+      if (overlapX > tolerance && overlapY > tolerance) issues.push(`${room.name} overlaps ${other.name}.`)
+      // Non-touching rooms are allowed when they are intentional exterior/open spaces; access is checked through openings and circulation in later phases.
+    }))
+    return [...new Set(issues)]
+  }
+
+  const validatePlan = () => {
+    const issues = getPlanIssues()
+    setPlanMessage(issues.length ? `${issues.length} plan issue${issues.length === 1 ? "" : "s"}: ${issues.slice(0, 2).join(" ")}` : "Plan validated: rooms are inside the plot and no overlaps were detected.")
+  }
+
+  const fixRoomConnections = () => {
+    const before = getPlanIssues()
+    if (!before.length) { setPlanMessage("No room connection repairs are needed."); return }
+    generateFloorPlan()
+    setPlanMessage("Room connections repaired by rebuilding the shared-wall grid. Review the updated plan before continuing.")
+  }
+
+  const addOpening = () => {
+    if (!selectedWall) return
+    const room = rooms.find((item) => item.id === selectedWall.roomId)
+    if (!room) return
+    const wallLength = selectedWall.wall === "top" || selectedWall.wall === "bottom" ? room.length : room.width
+    const existing = room.openings ?? []
+    const requestedWidth = Math.min(Math.max(1.5, openingWidth), Math.max(1.5, wallLength - 2))
+    const overlaps = existing.some((opening) => opening.wall === selectedWall.wall && Math.abs(opening.offset - Math.min(wallLength - requestedWidth, Math.max(1, wallLength / 2))) < (opening.width + requestedWidth) / 2 + 1)
+    if (overlaps) { setPlanMessage("That opening overlaps an existing opening or is too close to a corner."); return }
+    const opening: PlannerOpening = { id: `opening-${Date.now()}`, type: openingType, wall: selectedWall.wall, offset: Math.min(wallLength - requestedWidth, Math.max(1, wallLength / 2)), width: requestedWidth, height: openingType === "window" ? 4 : 7, sillHeight: openingType === "window" ? 3 : undefined }
+    updateRooms(rooms.map((item) => item.id === room.id ? { ...item, openings: [...existing, opening] } : item))
+    setPlanMessage(`${openingType} added to the ${selectedWall.wall} wall of ${room.name}.`)
+  }
+
+  const removeSelectedOpening = (room: PlannerRoom, openingId: string) => updateRooms(rooms.map((item) => item.id === room.id ? { ...item, openings: (item.openings ?? []).filter((opening) => opening.id !== openingId) } : item))
+
   const autoArrange = () => {
     setIsArranging(true)
     const arranged = rooms.map((room, index) => ({
@@ -1177,12 +1568,25 @@ function HousePlanner({
           <p className="mt-1 max-w-2xl text-sm text-muted-foreground">A preliminary architectural planning surface. Generated layouts are not construction drawings and require professional review.</p>
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2 lg:max-w-[430px] lg:justify-end">
-          <Button size="sm" variant="outline" onClick={autoArrange} disabled={isArranging}><WandSparkles data-icon="inline-start" /> Auto arrange</Button>
+          <Button size="sm" onClick={generateFloorPlan} disabled={isArranging}><WandSparkles data-icon="inline-start" /> Generate layout</Button>
+          <Button size="sm" variant="outline" onClick={validatePlan}>Validate plan</Button>
+          <Button size="sm" variant="outline" onClick={fixRoomConnections} disabled={isArranging}>Fix connections</Button>
+          <Button size="sm" variant="outline" onClick={autoArrange} disabled={isArranging}>Auto arrange</Button>
           <Button size="sm" variant="outline" onClick={optimizeLayout} disabled={isArranging}><Sparkles data-icon="inline-start" /> Optimize</Button>
+          <div className="flex rounded-lg border border-border p-0.5"><Button size="sm" variant={viewMode === "2D" ? "default" : "ghost"} onClick={() => setViewMode("2D")}>2D</Button><Button size="sm" variant={viewMode === "3D" ? "default" : "ghost"} onClick={() => setViewMode("3D")}>3D</Button></div>
           <Button size="sm" variant={vastuMode ? "default" : "outline"} onClick={() => setVastuMode((value) => !value)}><Eye data-icon="inline-start" /> Vastu {vastuMode ? "on" : "off"}</Button>
         </div>
       </div>
-      <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><Move className="size-3.5" /> Drag rooms on canvas · scroll to zoom <span className="rounded-full bg-muted px-2 py-1">Planning preference only</span>{isArranging && <span className="text-primary">Updating layout…</span>}</div>
+      <div className="mt-4 flex flex-wrap items-center gap-2 text-xs text-muted-foreground"><Move className="size-3.5" /> Drag rooms on canvas · scroll to zoom <span className="rounded-full bg-muted px-2 py-1">CAD preview · not construction-ready</span>{isArranging && <span className="text-primary">Updating layout…</span>}</div>
+      <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-background/50 p-2" aria-label="Drawing controls">
+        <span className="mr-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">Drawing</span>
+        <Button size="sm" variant={showDimensions ? "default" : "outline"} onClick={() => setShowDimensions((value) => !value)}>Dimensions</Button>
+        <Button size="sm" variant={showRoomLabels ? "default" : "outline"} onClick={() => setShowRoomLabels((value) => !value)}>Labels</Button>
+        <Button size="sm" variant={showOpenings ? "default" : "outline"} onClick={() => setShowOpenings((value) => !value)}>Openings</Button>
+        <Button size="sm" variant={showGrid ? "default" : "outline"} onClick={() => setShowGrid((value) => !value)}>Grid</Button>
+        <PlannerSelect label="Scale" value={drawingScale} options={["1:50", "1:100", "1:200"]} onChange={setDrawingScale} />
+        <Button size="sm" variant="outline" onClick={() => setZoom(1)}>Fit view</Button>
+      </div>
 
       <div className="mt-6 grid min-w-0 gap-3 rounded-2xl border border-border/70 bg-background/40 p-4 md:grid-cols-2 xl:grid-cols-[repeat(6,minmax(0,1fr))]">
         <PlannerNumber label="Plot length" value={plannerPlotLength} onChange={setPlannerPlotLength} suffix={plotUnit} />
@@ -1191,6 +1595,7 @@ function HousePlanner({
         <PlannerSelect label="North / entry" value={plotOrientation} options={["North", "South", "East", "West"]} onChange={setPlotOrientation} />
         <PlannerSelect label="Floors" value={floors} options={["Ground", "G+1", "G+2"]} onChange={setFloors} />
         <div className="flex items-end"><Badge variant="secondary" className="h-9 w-full justify-center">{plotArea.toLocaleString()} {plotUnit === "ft" ? "sqft" : "m²"} plot</Badge></div>
+        <div className="rounded-xl border border-[#D4FF3F]/40 bg-[#D4FF3F]/10 p-2 text-xs"><span className="text-muted-foreground">Buildable after setbacks</span><strong className="mt-1 block">{Math.max(0, (plannerPlotLength - setbacks.left - setbacks.right) * (plannerPlotWidth - setbacks.front - setbacks.rear)).toLocaleString()} {plotUnit === "ft" ? "sqft" : "m²"}</strong></div>
       </div>
 
       <div className="mt-4 flex flex-wrap items-center gap-2 border-b border-border/70 pb-3">
@@ -1198,22 +1603,28 @@ function HousePlanner({
         <div className="ml-auto flex items-center gap-1"><Button size="icon" variant="ghost" onClick={undo} disabled={!history.length} aria-label="Undo"><Undo2 /></Button><Button size="icon" variant="ghost" onClick={redo} disabled={!future.length} aria-label="Redo"><Redo2 /></Button><Button size="icon" variant="ghost" onClick={() => setZoom((value) => Math.min(1.8, value + 0.15))} aria-label="Zoom in"><ZoomIn /></Button><Button size="icon" variant="ghost" onClick={() => setZoom((value) => Math.max(0.65, value - 0.15))} aria-label="Zoom out"><ZoomOut /></Button><Button size="icon" variant="ghost" onClick={() => setZoom(1)} aria-label="Reset zoom"><RotateCcw /></Button></div>
       </div>
 
+      {planMessage && <div role="status" className="mt-4 rounded-xl border border-[#D4FF3F]/40 bg-[#D4FF3F]/10 px-3 py-2 text-sm">{planMessage}</div>}
       <div className="mt-4 grid min-w-0 gap-4 lg:grid-cols-1 xl:grid-cols-[minmax(0,2.15fr)_minmax(280px,1fr)] 2xl:grid-cols-[minmax(0,2.2fr)_minmax(320px,1fr)] xl:items-start">
         <div className="min-w-0 overflow-hidden rounded-2xl border border-border/70 bg-slate-100/80 p-2 dark:bg-slate-950/70">
-          <svg viewBox="0 0 100 70" className="h-[clamp(320px,38vw,520px)] w-full touch-none" role="img" aria-label={`${floor} floor interactive plan`} style={{ transform: `scale(${zoom})`, transformOrigin: "center" }} onPointerMove={onRoomPointerMove} onPointerUp={finishDrag}>
+          {viewMode === "3D" ? <House3DView rooms={rooms} plotLength={plannerPlotLength} plotWidth={plannerPlotWidth} unit={plotUnit} /> : <svg viewBox="0 0 100 70" className="h-[clamp(320px,38vw,520px)] w-full touch-none" role="img" aria-label={`${floor} floor interactive plan`} style={{ transform: `scale(${zoom})`, transformOrigin: "center" }} onPointerMove={onRoomPointerMove} onPointerUp={finishDrag}>
             <defs><pattern id="grid" width="5" height="5" patternUnits="userSpaceOnUse"><path d="M 5 0 L 0 0 0 5" fill="none" stroke="currentColor" strokeWidth="0.12" opacity="0.3" /></pattern></defs>
-            <rect x="0" y="0" width="100" height="70" fill="url(#grid)" className="text-slate-400 dark:text-slate-600" />
-            <rect x="2" y="2" width="96" height="66" fill="none" stroke="currentColor" strokeWidth="0.5" strokeDasharray="2 1" className="text-red-600 dark:text-red-400" />
-            <rect x={2 + setbacks.left / Math.max(plannerPlotLength, 1) * 96} y={2 + setbacks.front / Math.max(plotWidth, 1) * 66} width={96 - (setbacks.left + setbacks.right) / Math.max(plannerPlotLength, 1) * 96} height={66 - (setbacks.front + setbacks.rear) / Math.max(plotWidth, 1) * 66} fill="none" stroke="currentColor" strokeWidth="0.25" strokeDasharray="1 1" className="text-yellow-600 dark:text-yellow-400" />
+            {showGrid && <rect x="0" y="0" width="100" height="70" fill="url(#grid)" className="text-slate-400 dark:text-slate-600" />}
+            <rect x="2" y="2" width="96" height="66" fill="none" stroke="#E34234" strokeWidth="0.5" strokeDasharray="2 1" />
+            <rect x={2 + setbacks.left / Math.max(plannerPlotLength, 1) * 96} y={2 + setbacks.front / Math.max(plannerPlotWidth, 1) * 66} width={96 - (setbacks.left + setbacks.right) / Math.max(plannerPlotLength, 1) * 96} height={66 - (setbacks.front + setbacks.rear) / Math.max(plannerPlotWidth, 1) * 66} fill="none" stroke="#CBB3E8" strokeWidth="0.3" strokeDasharray="1 1" />
+            {showDimensions && <>
+              <line x1="2" y1="0.8" x2="98" y2="0.8" stroke="#17151C" strokeWidth="0.25" /><text x="50" y="0.5" textAnchor="middle" fontSize="2" className="fill-slate-700 dark:fill-slate-200">{formatDimension(plannerPlotLength)} overall plot</text>
+              <line x1="0.8" y1="2" x2="0.8" y2="68" stroke="#17151C" strokeWidth="0.25" /><text x="0.4" y="35" textAnchor="middle" fontSize="2" transform="rotate(-90 0.4 35)" className="fill-slate-700 dark:fill-slate-200">{formatDimension(plannerPlotWidth)} overall depth</text>
+            </>}
             <text x="5" y="7" fontSize="2.8" className="fill-slate-600 dark:fill-slate-300">N ↑</text>
-            <text x="50" y="67" textAnchor="middle" fontSize="2" className="fill-slate-500">Setback envelope · {plotOrientation} facing</text>
-            {rooms.map((room) => { const w = Math.max(8, room.length / Math.max(plannerPlotLength, 1) * 96); const h = Math.max(7, room.width / Math.max(plotWidth, 1) * 66); const active = selected?.id === room.id; return <g key={room.id} transform={`translate(${room.x} ${room.y})`} onPointerDown={(event) => onRoomPointerDown(event, room)} className="cursor-move"><rect width={w} height={h} rx="0.8" fill={active ? "#D92330" : "#252525"} fillOpacity="0.88" stroke={active ? "#FFD447" : "#B8B8B8"} strokeWidth={active ? "0.6" : "0.35"} /><text x={w / 2} y={h / 2 - 1} textAnchor="middle" fontSize="2.5" fill="white" pointerEvents="none">{room.name.slice(0, 16)}</text><text x={w / 2} y={h / 2 + 3} textAnchor="middle" fontSize="2" fill="#FFD447" pointerEvents="none">{Math.round(roomArea(room))} sqft</text>{room.door > 0 && <path d={`M ${w / 2 - 2} 0 Q ${w / 2} 3 ${w / 2 + 2} 0`} fill="none" stroke="#fbbf24" strokeWidth="0.45" />}{room.windows > 0 && <path d={`M 2 ${h} L ${Math.min(w - 2, 2 + room.windows * 2)} ${h}`} stroke="#F87171" strokeWidth="1" />}</g> })}
-          </svg>
+            <text x="50" y="67" textAnchor="middle" fontSize="2" className="fill-slate-500">Setback envelope · {plotOrientation} facing · scale {drawingScale}</text>
+            {rooms.map((room) => { const w = Math.max(8, room.length / Math.max(plannerPlotLength, 1) * 96); const h = Math.max(7, room.width / Math.max(plannerPlotWidth, 1) * 66); const active = selected?.id === room.id; return <g key={room.id} transform={`translate(${room.x} ${room.y})`} onPointerDown={(event) => onRoomPointerDown(event, room)} className="cursor-move"><rect width={w} height={h} rx="0.8" fill={active ? "#E34234" : "#211E27"} fillOpacity="0.88" stroke={active ? "#D4FF3F" : "#B8B8B8"} strokeWidth={active ? "0.6" : "0.35"} /><line x1="0" y1="0" x2={w} y2="0" stroke={selectedWall?.roomId === room.id && selectedWall.wall === "top" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "top" }) }} /><line x1={w} y1="0" x2={w} y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "right" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "right" }) }} /><line x1="0" y1={h} x2={w} y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "bottom" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "bottom" }) }} /><line x1="0" y1="0" x2="0" y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "left" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "left" }) }} />{showRoomLabels && <><text x={w / 2} y={h / 2 - 1} textAnchor="middle" fontSize="2.5" fill="white" pointerEvents="none">{room.name.slice(0, 16)}</text><text x={w / 2} y={h / 2 + 3} textAnchor="middle" fontSize="2" fill="#D4FF3F" pointerEvents="none">{formatDimension(room.length)} × {formatDimension(room.width)}</text><text x={w / 2} y={h / 2 + 6} textAnchor="middle" fontSize="1.7" fill="#CBB3E8" pointerEvents="none">{Math.round(roomArea(room))} sqft</text></>}{showDimensions && <><line x1="0" y1={h + 1.2} x2={w} y2={h + 1.2} stroke="#64748b" strokeWidth="0.2" /><text x={w / 2} y={h + 3} textAnchor="middle" fontSize="1.7" className="fill-slate-600 dark:fill-slate-300">{formatDimension(room.length)}</text></>}{showOpenings && room.door > 0 && <path d={`M ${w / 2 - 2} 0 Q ${w / 2} 3 ${w / 2 + 2} 0`} fill="none" stroke="#D4FF3F" strokeWidth="0.45" />}{showOpenings && (room.openings ?? []).map((opening) => { const position = opening.offset / Math.max(opening.wall === "top" || opening.wall === "bottom" ? room.length : room.width, 1); const openingSize = opening.width / Math.max(opening.wall === "top" || opening.wall === "bottom" ? room.length : room.width, 1); return <g key={opening.id} stroke="#CBB3E8" strokeWidth="0.7"><line x1={opening.wall === "top" || opening.wall === "bottom" ? (position - openingSize / 2) * w : opening.wall === "left" ? 0 : w} y1={opening.wall === "top" ? 0 : opening.wall === "bottom" ? h : (position - openingSize / 2) * h} x2={opening.wall === "top" || opening.wall === "bottom" ? (position + openingSize / 2) * w : opening.wall === "left" ? 0 : w} y2={opening.wall === "top" ? 0 : opening.wall === "bottom" ? h : (position + openingSize / 2) * h} /></g> })}{showOpenings && room.windows > 0 && <path d={`M 2 ${h} L ${Math.min(w - 2, 2 + room.windows * 2)} ${h}`} stroke="#F87171" strokeWidth="1" />}</g> })}
+          </svg>}
         </div>
 
         <div className="flex min-w-0 flex-col gap-3">
           <div className="flex items-center justify-between gap-3"><h3 className="font-semibold">Rooms</h3><Button size="sm" onClick={addRoom}><Plus data-icon="inline-start" /> Add room</Button></div>
           <div className="flex max-h-64 min-w-0 flex-col gap-2 overflow-y-auto pr-1">{rooms.map((room) => <button key={room.id} onClick={() => setSelectedId(room.id)} className={cn("flex items-center justify-between rounded-xl border p-3 text-left transition", selected?.id === room.id ? "border-red-400/60 bg-red-400/10" : "border-border/70 bg-background/40 hover:bg-muted")}><span className="min-w-0"><span className="block truncate text-sm font-medium">{room.name}</span><span className="text-xs text-muted-foreground">{room.length} × {room.width} {room.unit} · {Math.round(roomArea(room))} sqft</span></span><DoorOpen className="size-4 shrink-0 text-red-600 dark:text-red-400" /></button>)}</div>
+          {selectedWall && <div className="rounded-2xl border border-[#D4FF3F]/50 bg-[#D4FF3F]/10 p-4"><div className="flex items-center justify-between"><span className="text-xs font-semibold uppercase tracking-wider">Wall editor</span><Button size="sm" variant="ghost" onClick={() => setSelectedWall(null)}>Close</Button></div><p className="mt-1 text-sm text-muted-foreground">{rooms.find((room) => room.id === selectedWall.roomId)?.name} · {selectedWall.wall} wall selected</p><div className="mt-3 grid grid-cols-2 gap-2"><PlannerSelect label="Opening" value={openingType} options={["door", "window", "sliding", "double", "ventilator"]} onChange={(value) => setOpeningType(value as PlannerOpening["type"])} /><PlannerNumber label="Width" value={openingWidth} suffix={plotUnit} onChange={(value) => setOpeningWidth(Math.max(1.5, value))} /></div><Button className="mt-3 w-full" size="sm" onClick={addOpening}>Add opening</Button>{(rooms.find((room) => room.id === selectedWall.roomId)?.openings ?? []).map((opening) => <div key={opening.id} className="mt-2 flex items-center justify-between rounded-lg bg-background/70 px-2 py-1 text-xs"><span>{opening.type} · {opening.width}{plotUnit}</span><Button size="sm" variant="ghost" onClick={() => { const room = rooms.find((item) => item.id === selectedWall.roomId); if (room) removeSelectedOpening(room, opening.id) }}>Remove</Button></div>)}</div>}
           {selected ? <div className="rounded-2xl border border-border/70 bg-background/40 p-4"><div className="mb-3 flex items-center justify-between"><span className="text-xs uppercase tracking-wider text-muted-foreground">Edit room</span><div className="flex gap-1"><Button size="icon" variant="ghost" onClick={duplicateRoom} aria-label="Duplicate room"><Copy /></Button><Button size="icon" variant="ghost" onClick={deleteRoom} aria-label="Delete room"><Trash2 /></Button></div></div><div className="grid gap-3"><PlannerText label="Room name" value={selected.name} onChange={(value) => updateSelected({ name: value })} /><div className="grid grid-cols-2 gap-2"><PlannerNumber label="Length" value={selected.length} suffix={selected.unit} onChange={(value) => updateSelected({ length: Math.max(1, value) })} /><PlannerNumber label="Width" value={selected.width} suffix={selected.unit} onChange={(value) => updateSelected({ width: Math.max(1, value) })} /></div><PlannerSelect label="Preset" value={selected.preset} options={ROOM_PRESETS} onChange={(value) => updateSelected({ preset: value, name: value === "Custom Room" ? selected.name : value })} /><div className="grid grid-cols-2 gap-2"><PlannerNumber label="Doors" value={selected.door} onChange={(value) => updateSelected({ door: Math.max(0, value) })} /><PlannerNumber label="Windows" value={selected.windows} onChange={(value) => updateSelected({ windows: Math.max(0, value) })} /></div><PlannerText label="Notes" value={selected.notes} onChange={(value) => updateSelected({ notes: value })} /><div className="rounded-lg bg-orange-500/10 p-2 text-xs text-red-800 dark:text-red-200">Room area: <strong>{Math.round(roomArea(selected))} sqft</strong> · preliminary</div></div></div> : <div className="rounded-xl border border-dashed border-border p-5 text-center text-sm text-muted-foreground">Add a room to begin this floor.</div>}
         </div>
       </div>
@@ -1245,9 +1656,11 @@ function PlannerMetric({ label, value }: { label: string; value: string }) {
  * ==========================================================================*/
 
 const workspaceModules = [
+  { label: "Projects", icon: FolderOpen },
   { label: "Dashboard", icon: LayoutDashboard },
   { label: "House Planner", icon: Home },
   { label: "Floor Plan", icon: Map },
+  { label: "Foundation Plan", icon: Ruler },
   { label: "Quantities", icon: ClipboardList },
   { label: "BOQ", icon: FileSpreadsheet },
   { label: "Settings", icon: Settings },
@@ -1379,24 +1792,17 @@ function Navbar({
             {isCompliant ? "IS-CODE OK" : "REVIEW"}
           </Badge>
 
-          {/* Theme toggle — always visible */}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                size="icon"
-                variant="outline"
-                onClick={onToggleTheme}
-                aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-                className="h-9 w-9 shrink-0 border-slate-200 bg-white/60 hover:bg-white dark:border-white/10 dark:bg-white/[0.03] dark:hover:bg-white/[0.06]"
-              >
-                <Sun className="h-4 w-4 scale-100 rotate-0 transition-all dark:scale-0 dark:-rotate-90" />
-                <Moon className="absolute h-4 w-4 scale-0 rotate-90 transition-all dark:scale-100 dark:rotate-0" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              {theme === "dark" ? "Switch to Light mode" : "Switch to Dark mode"}
-            </TooltipContent>
-          </Tooltip>
+          {/* Theme toggle — always visible. Keep it as a direct button so the preview does not remount a Radix ref on every theme change. */}
+          <Button
+            size="icon"
+            variant="outline"
+            onClick={onToggleTheme}
+            aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            className="h-9 w-9 shrink-0 border-slate-200 bg-white/60 hover:bg-white dark:border-white/10 dark:bg-white/[0.03] dark:hover:bg-white/[0.06]"
+          >
+            <Sun className="h-4 w-4 scale-100 rotate-0 transition-all dark:scale-0 dark:-rotate-90" />
+            <Moon className="absolute h-4 w-4 scale-0 rotate-90 transition-all dark:scale-100 dark:rotate-0" />
+          </Button>
 
           {/* Mobile settings — visible below lg */}
           <div className="lg:hidden">
@@ -1472,12 +1878,13 @@ function Hero({
   onReset: () => void
 }) {
   return (
-    <section className="relative overflow-hidden rounded-2xl glass-strong p-5 sm:p-8">
-  <div className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-primary/10 blur-3xl" />
+    <section className="creative-hero relative overflow-hidden rounded-[2rem] border border-[#E8E2EF] p-5 shadow-[0_24px_80px_-38px_rgb(122_76_160_/_0.38)] sm:p-8 lg:p-10">
+  <div className="pointer-events-none absolute -right-12 -top-20 h-72 w-72 rounded-full bg-[#D4FF3F]/30 blur-3xl" />
+  <div className="pointer-events-none absolute -bottom-28 left-1/3 h-80 w-80 rounded-full bg-[#E34234]/10 blur-3xl" />
 
-      <div className="relative grid items-end gap-8 md:grid-cols-2">
+      <div className="relative grid items-center gap-10 md:grid-cols-[minmax(0,1fr)_minmax(280px,0.8fr)]">
         <div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1 text-xs">
+          <div className="inline-flex items-center gap-2 rounded-full border border-[#CBB3E8] bg-white/60 px-3 py-1 text-xs shadow-sm dark:bg-white/10">
             <span className="relative flex h-2 w-2">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-400 opacity-75" />
               <span className="relative inline-flex h-2 w-2 rounded-full bg-red-400" />
@@ -1485,11 +1892,11 @@ function Hero({
             <span className="font-mono uppercase tracking-[0.2em] text-primary">INDIA · 2026</span>
           </div>
 
-          <h1 className="mt-4 text-balance text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
-            Residential construction estimation, made precise.
+          <h1 className="editorial mt-5 max-w-2xl text-balance text-5xl font-semibold leading-[0.92] sm:text-6xl lg:text-7xl">
+            Plan. <span className="block">Calculate.</span> <span className="block text-primary">Build Smarter.</span>
           </h1>
-          <p className="mt-3 max-w-xl text-pretty text-sm leading-relaxed text-muted-foreground sm:text-base">
-            Build quantities, costs and transparent IS-code checks from one connected project model.
+          <p className="mt-5 max-w-lg text-pretty text-sm leading-relaxed text-foreground/75 sm:text-base">
+            AI-powered residential construction, cost estimation and structural design tools built for modern India.
           </p>
 
           <div className="mt-6 flex flex-wrap items-center gap-2">
@@ -1532,7 +1939,19 @@ function Hero({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 md:grid-cols-2">
+        <div className="relative min-h-[290px] overflow-hidden rounded-[1.75rem] border border-white/60 bg-white/25 p-4 shadow-inner backdrop-blur-sm sm:min-h-[330px]">
+          <div className="creative-orbit absolute left-1/2 top-1/2 h-48 w-[22rem] -translate-x-1/2 -translate-y-1/2" />
+          <div className="creative-orb absolute left-[22%] top-[16%] h-36 w-36 sm:h-44 sm:w-44" />
+          <div className="creative-orb absolute right-[8%] top-[36%] h-32 w-32 opacity-90 sm:h-40 sm:w-40" />
+          <div className="absolute bottom-4 left-4 rounded-2xl border border-white/70 bg-white/85 p-4 shadow-xl backdrop-blur dark:bg-[#211E27]/90">
+            <div className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Estimated Cost</div>
+            <div className="mt-1 font-display text-2xl font-semibold">{fmtINR(estimate.total)}</div>
+            <div className="mt-2 flex items-center gap-1 text-xs font-semibold text-[#168653]"><span className="h-1.5 w-1.5 rounded-full bg-[#168653]" /> Live estimate</div>
+          </div>
+          <div className="chartreuse-panel absolute right-4 top-4 rounded-full px-3 py-1 text-[10px] font-bold uppercase tracking-[0.18em] shadow-lg">India focused</div>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 md:col-span-2 md:grid-cols-4">
           <StatCard
             icon={Banknote}
             label="Estimated Cost"
