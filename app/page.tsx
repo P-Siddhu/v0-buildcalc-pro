@@ -79,6 +79,12 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import {
+  estimationAreaSqft,
+  roomAreaSqft,
+  roomSizeFt,
+  validatePlanGeometry,
+} from "@/lib/project-geometry"
 
 /* ============================================================================
  *  TYPES & STATE
@@ -441,7 +447,7 @@ type Estimate = {
 }
 
 function computeEstimate(i: Inputs): Estimate {
-  const totalArea = i.builtUpArea * Math.max(1, i.floors)
+  const totalArea = estimationAreaSqft(i)
 
   // Quality multipliers (Indian residential reality)
   const qualityMult =
@@ -699,7 +705,10 @@ export default function Page() {
     return () => window.removeEventListener("scroll", updateProgress)
   }, [])
 
-  const findings = React.useMemo(() => runIVE(inputs), [inputs])
+  const findings = React.useMemo(
+    () => [...runIVE(inputs), ...validatePlanGeometry(inputs, plannerSnapshot)],
+    [inputs, plannerSnapshot],
+  )
   const estimate = React.useMemo(() => computeEstimate(inputs), [inputs])
 
   const errorCount = findings.filter((f) => f.severity === "error").length
@@ -1180,8 +1189,7 @@ const initialPlannerRooms: PlannerRoom[] = [
 ]
 
 function roomArea(room: PlannerRoom) {
-  const factor = room.unit === "m" ? 10.7639 : 1
-  return room.length * room.width * factor
+  return roomAreaSqft(room)
 }
 
 function HousePlanner({
@@ -1241,8 +1249,8 @@ function HousePlanner({
   const formatDimension = (value: number) => `${(value * displayFactor).toFixed(value * displayFactor < 10 ? 1 : 0)} ${plotUnit}`
   const plotWidthCanvas = 96
   const plotHeightCanvas = 66
-  const roomCanvasWidth = (room: PlannerRoom) => room.length / Math.max(plannerPlotLength, 1) * plotWidthCanvas
-  const roomCanvasHeight = (room: PlannerRoom) => room.width / Math.max(plannerPlotWidth, 1) * plotHeightCanvas
+  const roomCanvasWidth = (room: PlannerRoom) => roomSizeFt(room).length / Math.max(plannerPlotLength, 1) * plotWidthCanvas
+  const roomCanvasHeight = (room: PlannerRoom) => roomSizeFt(room).width / Math.max(plannerPlotWidth, 1) * plotHeightCanvas
 
   React.useEffect(() => {
     if (!initialSnapshot) return
@@ -1508,7 +1516,7 @@ function HousePlanner({
             </>}
             <text x="5" y="7" fontSize="2.8" className="fill-slate-300">N ↑</text>
             <text x="50" y="67" textAnchor="middle" fontSize="2" className="fill-slate-500">Setback envelope · {plotOrientation} facing · scale {drawingScale}</text>
-            {rooms.map((room) => { const w = Math.max(8, room.length / Math.max(plannerPlotLength, 1) * 96); const h = Math.max(7, room.width / Math.max(plannerPlotWidth, 1) * 66); const active = selected?.id === room.id; return <g key={room.id} transform={`translate(${room.x} ${room.y})`} onPointerDown={(event) => onRoomPointerDown(event, room)} className="cursor-move"><rect width={w} height={h} rx="0.8" fill={active ? "#E34234" : "#211E27"} fillOpacity="0.88" stroke={active ? "#D4FF3F" : "#B8B8B8"} strokeWidth={active ? "0.6" : "0.35"} /><line x1="0" y1="0" x2={w} y2="0" stroke={selectedWall?.roomId === room.id && selectedWall.wall === "top" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "top" }) }} /><line x1={w} y1="0" x2={w} y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "right" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "right" }) }} /><line x1="0" y1={h} x2={w} y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "bottom" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "bottom" }) }} /><line x1="0" y1="0" x2="0" y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "left" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "left" }) }} />{showRoomLabels && <><text x={w / 2} y={h / 2 - 1} textAnchor="middle" fontSize="2.5" fill="white" pointerEvents="none">{room.name.slice(0, 16)}</text><text x={w / 2} y={h / 2 + 3} textAnchor="middle" fontSize="2" fill="#D4FF3F" pointerEvents="none">{formatDimension(room.length)} × {formatDimension(room.width)}</text><text x={w / 2} y={h / 2 + 6} textAnchor="middle" fontSize="1.7" fill="#CBB3E8" pointerEvents="none">{Math.round(roomArea(room))} sqft</text></>}{showDimensions && <><line x1="0" y1={h + 1.2} x2={w} y2={h + 1.2} stroke="#64748b" strokeWidth="0.2" /><text x={w / 2} y={h + 3} textAnchor="middle" fontSize="1.7" className="fill-slate-300">{formatDimension(room.length)}</text></>}{showOpenings && room.door > 0 && <path d={`M ${w / 2 - 2} 0 Q ${w / 2} 3 ${w / 2 + 2} 0`} fill="none" stroke="#D4FF3F" strokeWidth="0.45" />}{showOpenings && (room.openings ?? []).map((opening) => { const position = opening.offset / Math.max(opening.wall === "top" || opening.wall === "bottom" ? room.length : room.width, 1); const openingSize = opening.width / Math.max(opening.wall === "top" || opening.wall === "bottom" ? room.length : room.width, 1); return <g key={opening.id} stroke="#CBB3E8" strokeWidth="0.7"><line x1={opening.wall === "top" || opening.wall === "bottom" ? (position - openingSize / 2) * w : opening.wall === "left" ? 0 : w} y1={opening.wall === "top" ? 0 : opening.wall === "bottom" ? h : (position - openingSize / 2) * h} x2={opening.wall === "top" || opening.wall === "bottom" ? (position + openingSize / 2) * w : opening.wall === "left" ? 0 : w} y2={opening.wall === "top" ? 0 : opening.wall === "bottom" ? h : (position + openingSize / 2) * h} /></g> })}{showOpenings && room.windows > 0 && <path d={`M 2 ${h} L ${Math.min(w - 2, 2 + room.windows * 2)} ${h}`} stroke="#F87171" strokeWidth="1" />}</g> })}
+            {rooms.map((room) => { const w = Math.max(8, roomSizeFt(room).length / Math.max(plannerPlotLength, 1) * 96); const h = Math.max(7, roomSizeFt(room).width / Math.max(plannerPlotWidth, 1) * 66); const active = selected?.id === room.id; return <g key={room.id} transform={`translate(${room.x} ${room.y})`} onPointerDown={(event) => onRoomPointerDown(event, room)} className="cursor-move"><rect width={w} height={h} rx="0.8" fill={active ? "#E34234" : "#211E27"} fillOpacity="0.88" stroke={active ? "#D4FF3F" : "#B8B8B8"} strokeWidth={active ? "0.6" : "0.35"} /><line x1="0" y1="0" x2={w} y2="0" stroke={selectedWall?.roomId === room.id && selectedWall.wall === "top" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "top" }) }} /><line x1={w} y1="0" x2={w} y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "right" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "right" }) }} /><line x1="0" y1={h} x2={w} y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "bottom" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "bottom" }) }} /><line x1="0" y1="0" x2="0" y2={h} stroke={selectedWall?.roomId === room.id && selectedWall.wall === "left" ? "#D4FF3F" : "transparent"} strokeWidth="2" onClick={(event) => { event.stopPropagation(); setSelectedWall({ roomId: room.id, wall: "left" }) }} />{showRoomLabels && <><text x={w / 2} y={h / 2 - 1} textAnchor="middle" fontSize="2.5" fill="white" pointerEvents="none">{room.name.slice(0, 16)}</text><text x={w / 2} y={h / 2 + 3} textAnchor="middle" fontSize="2" fill="#D4FF3F" pointerEvents="none">{formatDimension(room.length)} × {formatDimension(room.width)}</text><text x={w / 2} y={h / 2 + 6} textAnchor="middle" fontSize="1.7" fill="#CBB3E8" pointerEvents="none">{Math.round(roomArea(room))} sqft</text></>}{showDimensions && <><line x1="0" y1={h + 1.2} x2={w} y2={h + 1.2} stroke="#64748b" strokeWidth="0.2" /><text x={w / 2} y={h + 3} textAnchor="middle" fontSize="1.7" className="fill-slate-300">{formatDimension(room.length)}</text></>}{showOpenings && room.door > 0 && <path d={`M ${w / 2 - 2} 0 Q ${w / 2} 3 ${w / 2 + 2} 0`} fill="none" stroke="#D4FF3F" strokeWidth="0.45" />}{showOpenings && (room.openings ?? []).map((opening) => { const position = opening.offset / Math.max(opening.wall === "top" || opening.wall === "bottom" ? room.length : room.width, 1); const openingSize = opening.width / Math.max(opening.wall === "top" || opening.wall === "bottom" ? room.length : room.width, 1); return <g key={opening.id} stroke="#CBB3E8" strokeWidth="0.7"><line x1={opening.wall === "top" || opening.wall === "bottom" ? (position - openingSize / 2) * w : opening.wall === "left" ? 0 : w} y1={opening.wall === "top" ? 0 : opening.wall === "bottom" ? h : (position - openingSize / 2) * h} x2={opening.wall === "top" || opening.wall === "bottom" ? (position + openingSize / 2) * w : opening.wall === "left" ? 0 : w} y2={opening.wall === "top" ? 0 : opening.wall === "bottom" ? h : (position + openingSize / 2) * h} /></g> })}{showOpenings && room.windows > 0 && <path d={`M 2 ${h} L ${Math.min(w - 2, 2 + room.windows * 2)} ${h}`} stroke="#F87171" strokeWidth="1" />}</g> })}
           </svg>}
         </div>
 
@@ -1520,7 +1528,7 @@ function HousePlanner({
         </div>
       </div>
 
-      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><PlannerMetric label="Total room area" value={`${Math.round(totalRoomArea).toLocaleString()} sqft`} /><PlannerMetric label="Total built-up area" value={`${Math.round(totalBuiltUp).toLocaleString()} sqft`} /><PlannerMetric label="Remaining plot area" value={`${Math.round(remainingPlot).toLocaleString()} sqft`} /><PlannerMetric label="Area used for estimate" value={`${Math.round(builtUpArea).toLocaleString()} sqft`} /></div>
+      <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"><PlannerMetric label="Room carpet (this floor)" value={`${Math.round(totalRoomArea).toLocaleString()} sqft`} /><PlannerMetric label="Room carpet (all floors)" value={`${Math.round(totalBuiltUp).toLocaleString()} sqft`} /><PlannerMetric label="Open plot (this floor)" value={`${Math.round(remainingPlot).toLocaleString()} sqft`} /><PlannerMetric label="Footprint per floor (input)" value={`${Math.round(builtUpArea).toLocaleString()} sqft`} /></div>
       <div className="mt-5 flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-wider text-muted-foreground"><span className="rounded-full bg-orange-500/10 px-3 py-1 text-orange-300">1 Project setup</span><span>→</span><span className="rounded-full bg-orange-500/10 px-3 py-1 text-orange-300">2 Rooms</span><span>→</span><span className="rounded-full bg-orange-500/10 px-3 py-1 text-orange-300">3 Floor plan</span><span>→</span><span className="rounded-full bg-muted px-3 py-1">4 Quantities</span><span>→</span><span className="rounded-full bg-muted px-3 py-1">5 Estimate</span></div>
     </section>
   )
@@ -1732,7 +1740,7 @@ function Hero({
           />
           <StatCard
             icon={Layers3}
-            label="Total Area"
+            label="Estimation Area"
             value={`${fmtNum(estimate.totalArea)} sqft`}
             sub={`${fmtNum(sqftToM2(estimate.totalArea))} m²`}
           />
